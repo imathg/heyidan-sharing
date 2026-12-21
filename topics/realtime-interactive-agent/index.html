@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <link rel="icon" type="image/svg+xml" href="../../favicon.svg">
-<title>实时交互 Agent：话轮控制与全双工评测 — 专题 · Yidan He</title>
+<title>实时交互 Agent：话轮控制、全双工评测与长对话状态 — 专题 · Yidan He</title>
 <style>
 :root { --bg: #0d1117; --panel: #131922; --text: #e6edf3; --muted: #8b97a4; --border: #2a3441; --accent: #5fd0c8; }
 * { box-sizing: border-box; }
@@ -59,12 +59,12 @@ footer { max-width: 850px; margin: auto; padding: 20px 28px 32px; border-top: 1p
 <main>
   <div class="eyebrow">方向专题</div>
   <article>
-<h1 id="实时交互-agent-话轮控制与全双工评测">实时交互 Agent：话轮控制与全双工评测</h1>
-<p>这两篇分别用于设计实时交互行为和定位全双工语音错误。设计系统时先读控制篇；已有交互轨迹、需要核对输入与播放状态时，可以直接读评测篇。</p>
+<h1 id="实时交互-agent-话轮控制-全双工评测与长对话状态">实时交互 Agent：话轮控制、全双工评测与长对话状态</h1>
+<p>这两篇分别用于设计实时交互行为和定位全双工语音错误。设计系统时先读控制篇；已有交互轨迹、需要核对输入、播放、持久记忆或长会话退化时，可以直接读评测篇。</p>
 <h2 id="话轮控制-后台协作与延迟预算">话轮控制、后台协作与延迟预算</h2>
 <p><a href="../../briefs/realtime-interaction-control/">《实时交互 Agent：话轮控制、后台协作与延迟预算》</a> 讨论何时开口、何时让出话轮、怎样委派后台任务，以及服务与安全检查怎样消耗响应时间。适合梳理前台互动、后台执行和部署约束之间的接口。</p>
-<h2 id="输入-播放与打断状态的对齐">输入、播放与打断状态的对齐</h2>
-<p><a href="../../briefs/full-duplex-agent-evaluation/">《全双工语音 Agent 评测：输入、播放与打断状态如何对齐》</a> 关注模型取得了什么输入、客户端播放到哪里、打断后继承了什么状态。它对照分层记录与局部实验，帮助定位感知、上下文、语音生成或对话策略的问题，并区分工程检查与真实用户体验的证据。</p>
+<h2 id="从播放边界到长对话状态">从播放边界到长对话状态</h2>
+<p><a href="../../briefs/full-duplex-agent-evaluation/">《全双工语音 Agent 评测：从播放边界到长对话状态》</a> 关注模型取得了什么输入、客户端播放到哪里、打断后继承了什么状态，以及 KV 锚点、持久记忆和连续参与窗口何时在长会话中退化。它用逐切点的三本账与版本化 session snapshot 定位感知、上下文、语音生成、记忆或参与时机的失败，并区分工程检查与真实用户体验的证据。</p>
 
   </article>
 </main>

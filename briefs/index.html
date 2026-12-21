@@ -504,16 +504,16 @@ footer a:hover { color: var(--text); }
     </div>
   </a>
 
-  <a class="brief-card" href="learnable-agent-harness/" data-domain="claude-code-ecosystem" data-revised-date="2026-09-06">
+  <a class="brief-card" href="learnable-agent-harness/" data-domain="claude-code-ecosystem" data-revised-date="2026-10-04">
     <div class="row1">
       <span class="idx mono">B014 / 2026-08-09</span>
     </div>
     <h2>Agent Harness 如何学习：状态读写策略与运行代码演化</h2>
-    <p class="desc">让 Agent 学会何时读写状态，与让系统自行修改 Harness 代码，是两种不同的学习任务。文章比较它们改变的对象、已有实验和验证需求；学习本身不会自动解决状态真实性、权限与代码合并问题。</p>
+    <p class="desc">让 Agent 学会何时读写状态，与让系统修改 Harness 代码，是两种学习任务。文章进一步区分失败定位与恢复决策：检测到异常不等于应该介入，还要比较 rescue 与 harm。</p>
     <div class="badges mono">
       <span class="badge date">2026-08-09</span>
-      <span class="badge revised">修订 2026-09-06</span>
-      <span class="badge sources">9 sources</span>
+      <span class="badge revised">修订 2026-10-04</span>
+      <span class="badge sources">10 sources</span>
       <span class="badge domain">claude-code-ecosystem</span>
     </div>
   </a>
@@ -532,15 +532,16 @@ footer a:hover { color: var(--text); }
     </div>
   </a>
 
-  <a class="brief-card" href="full-duplex-agent-evaluation/" data-domain="realtime-interactive-agent">
+  <a class="brief-card" href="full-duplex-agent-evaluation/" data-domain="realtime-interactive-agent" data-revised-date="2026-11-01">
     <div class="row1">
       <span class="idx mono">B016 / 2026-08-23</span>
     </div>
-    <h2>全双工语音 Agent 评测：输入、播放与打断状态如何对齐</h2>
-    <p class="desc">服务端已经生成的话，用户可能还没听到；被打断后，下一轮又可能继承了错误状态。评测需对齐实际输入、客户端播放和用户反应，才能区分模型判断、状态继承与服务延迟造成的失败。</p>
+    <h2>全双工语音 Agent 评测：从播放边界到长对话状态</h2>
+    <p class="desc">短轮次里输入、播放和打断都可能正确，系统仍会在长对话中因 KV 锚点驱逐、持久记忆未更新或连续参与失配而失效。文章用三本逐切点账和版本化 session snapshot 分层定位这些失败。</p>
     <div class="badges mono">
       <span class="badge date">2026-08-23</span>
-      <span class="badge sources">7 sources</span>
+      <span class="badge revised">修订 2026-11-01</span>
+      <span class="badge sources">9 sources</span>
       <span class="badge domain">realtime-interactive-agent</span>
     </div>
   </a>
@@ -620,6 +621,32 @@ footer a:hover { color: var(--text); }
       <span class="badge date">2026-10-18</span>
       <span class="badge sources">8 sources</span>
       <span class="badge domain">claude-code-ecosystem</span>
+    </div>
+  </a>
+
+  <a class="brief-card" href="outcome-grounded-dialogue-eval/" data-domain="rubrics">
+    <div class="row1">
+      <span class="idx mono">B023 / 2026-12-13</span>
+    </div>
+    <h2>对话评测与 Judge 校准：跨阶段符号反转、组间方差消去与离散量表倒置</h2>
+    <p class="desc">高标注一致率或全量日志高 AUC 会掩盖三类统计错位：多轮策略系数在收尾期符号反转、92%–94% 组间方差被 GRPO 归一化消零后暴露层内随机排序，以及离散量表细化时未加权 κ 与选优质量呈 -1.0 倒置。文章给出层内排序 AUC、TA+探针正确性加固、顶档率 Nq 校准与 APTE 低秩子空间迁移。</p>
+    <div class="badges mono">
+      <span class="badge date">2026-12-13</span>
+      <span class="badge sources">7 sources</span>
+      <span class="badge domain">rubrics</span>
+    </div>
+  </a>
+
+  <a class="brief-card" href="opd-target-projection-and-mopd/" data-domain="agentic-rl">
+    <div class="row1">
+      <span class="idx mono">B024 / 2026-12-20</span>
+    </div>
+    <h2>OPD 与多专家合并的三个机制修正：轨迹多遍复用、局部目标解耦与跨深度融合</h2>
+    <p class="desc">OPD 跨批梯度余弦达 0.98，结合重要性比率裁剪可多遍复用轨迹提速 4.4×。文章进一步拆解 on-policy 正向修正的 exp(-a) 尾界、类内残差与 Q2 分叉点续写校准，以及同构多专家权重合并热启与中间层动态蒸馏。</p>
+    <div class="badges mono">
+      <span class="badge date">2026-12-20</span>
+      <span class="badge sources">10 sources</span>
+      <span class="badge domain">agentic-rl</span>
     </div>
   </a>
 
