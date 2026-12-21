@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <link rel="icon" type="image/svg+xml" href="/heyidan-sharing/favicon.svg">
-<title>全双工语音 Agent 评测：输入、播放与打断状态如何对齐 — brief · Yidan He</title>
+<title>全双工语音 Agent 评测：从播放边界到长对话状态 — brief · Yidan He</title>
 <style>
 :root {
   --bg: #0d1117;
@@ -471,103 +471,45 @@ footer.brief-foot a:hover { color: var(--text); }
   <div class="machine-bar">
     <span class="dot"></span>auto-generated brief
     <span class="sep">·</span> pipeline reduce
-    <span class="sep">·</span> 7 sources
+    <span class="sep">·</span> 9 sources
     <span class="sep">·</span> edition 2026-08-23
   </div>
 
-  <h1 class="brief-title">全双工语音 Agent 评测：输入、播放与打断状态如何对齐</h1>
+  <h1 class="brief-title">全双工语音 Agent 评测：从播放边界到长对话状态</h1>
   <div class="brief-meta">
     <span class="item"><span class="k">date</span> <span class="v">2026-08-23</span></span>
-    <span class="item"><span class="k">sources</span> <span class="v">7</span></span>
+    <span class="item"><span class="k">sources</span> <span class="v">9</span></span>
     <span class="item"><span class="k">domain</span> <span class="v"><a href="../#realtime-interactive-agent" style="color:inherit;text-decoration:none;border-bottom:1px dotted var(--accent-deep);">realtime-interactive-agent</a></span></span>
     <span class="item"><span class="k">slug</span> <span class="v">full-duplex-agent-evaluation</span></span>
   </div>
 
-
+<p class="brief-revision">修订 <time datetime="2026-11-01">2026-11-01</time>：<span class="revision-note">补入长会话 KV 锚点退化、事务记忆与连续流参与窗口实验，收敛为九项实证与单层反事实核查表。</span></p>
   <article class="body" id="brief-body">
 <!-- domain: realtime-interactive-agent -->
 <!-- edition_date: 2026-08-23 -->
-<p><span class="claim claim-self">本文归纳</span> 系统已经生成两个选项，但只播放完第一个，用户就在中途插话。下一轮模型该根据完整生成文本理解用户，还是只根据用户可能听到的部分？类似地，转写文本完整不代表模型取得了语气线索，任务最终成功也不代表打断与恢复过程正确。</p>
-<p><span class="claim claim-self">本文归纳</span> 这个分析样例用来说明三种容易被混记的状态：模型实际取得的输入、客户端实际播放的内容、用户下一轮的反应。它不是某次真实事故；下文分别用已有研究核对这些环节，不把完整错误链当作已验证的因果结论。</p>
-<p><span class="claim claim-self">本文归纳</span> 服务端生成进度与客户端播放进度不是同一时间线。只有分开记录输入、生成、播放、打断和后续反应的时刻，才能判断错误来自模型感知、上下文更新、语音合成还是对话策略。</p>
-<p><span class="claim claim-self">本文归纳</span> 本文讨论怎样取得这类分层证据，以及哪些反事实对照可以定位问题。它不将“播放过”当作“用户理解了”，也不将局部状态修复当作真实体验已经提升。</p>
-<blockquote>
-<p>正文每条 claim 都带 <code>[论文]</code> / <code>[tech report]</code> / <code>[个人实验]</code> / <code>[本文归纳]</code> 四档 tag 之一。tag 体系见 <a href="../../meta/#claim-tags">本站约定</a>。</p>
-</blockquote>
-<h2 id="1-全双工链路的状态与时钟">1. 全双工链路的状态与时钟</h2>
-<p><span class="claim claim-self">本文归纳</span> 一次全双工交互至少包含九类关键事件与状态提交点。capture clock 记录原始音频进入系统；evidence 层记录转写、韵律、情绪与时序切点中实际进入模型输入的部分；generation clock 记录服务端逐 token 生成的进度，生成内容何时写入 dialogue state 需要另行记录；音频经排队与网络到达客户端后，playback clock 记录它越过播放边界的时刻；已生成或已入队、却在越过边界前被丢弃的内容记入 cancellation；用户在播放中途开口触发 interruption；打断之后还有 state inheritance，KV cache、声学状态与对话状态各自决定保留或重置；下一轮用户反应则提供局部后果。若日志只按 turn 聚合，这些事件会被压进同一个结果。</p>
-<table>
-<thead>
-<tr>
-<th>事件或状态提交点</th>
-<th>记录的状态</th>
-</tr>
-</thead>
-<tbody>
-<tr>
-<td>capture</td>
-<td>原始音频进入系统</td>
-</tr>
-<tr>
-<td>evidence</td>
-<td>ASR 转写、韵律与情绪特征、时序切点实际进入模型输入</td>
-</tr>
-<tr>
-<td>generation</td>
-<td>服务端逐 token 生成；与 dialogue state 提交分开记录</td>
-</tr>
-<tr>
-<td>queue / network</td>
-<td>音频入队、传输，尚未到达客户端</td>
-</tr>
-<tr>
-<td>playback</td>
-<td>音频越过客户端播放边界</td>
-</tr>
-<tr>
-<td>cancellation</td>
-<td>已生成或已入队的内容在越过播放边界前被丢弃</td>
-</tr>
-<tr>
-<td>interruption</td>
-<td>用户在播放中途开口，触发取消与状态继承</td>
-</tr>
-<tr>
-<td>state inheritance</td>
-<td>打断后 KV、声学与对话状态各自保留或重置</td>
-</tr>
-<tr>
-<td>next turn</td>
-<td>用户下一轮反应作为局部后果出现</td>
-</tr>
-</tbody>
-</table>
-<p><span class="claim claim-self">本文归纳</span> 把下列三组状态压成等价关系，会产生来源中的反事实或对照实验能够检出的误判。其一，以 transcript 代表模型的全部输入，声音里的犹豫、强调与转折时机没有进入记录；其二，以 generated 代表用户已经听到，未播放内容被当作共同上下文参与后续推理；其三，以 terminal outcome 代表整轮互动的效果，有效澄清、局部错误与事后修复被压成同一个分数。三类错记都以较早出现的状态代替较晚生效的状态：生成快于播放时，系统状态已经走到第十句，用户侧的播放边界还停在第三句。</p>
-<p><span class="claim claim-self">本文归纳</span> 三个词在本文里严格区分。共同上下文指有资格被系统当作“用户可能已经听到”的内容集合，提交点是 playback boundary 而非 generation boundary。播放边界是工程代理：它证明音频可能抵达用户，不证明用户注意、理解或满意。终态任务结果只证明任务产物成立，不证明过程成本与体验。TTS 连续性与局部 reaction credit 分属另外两层，后文逐层展开。</p>
-<h2 id="2-输入证据-模型实际取得了什么">2. 输入证据：模型实际取得了什么</h2>
-<p><span class="claim claim-paper">论文</span> <a href="#ref-miller2026">Counterfactual Audits</a>（Boston University，Miller et al. 2026）从音频 judge 的输入查起。一个模型可以接收完整音频，却仍然只依赖 transcript 或候选回答的表面风格。作者固定文本，只改变 affect、prosody 或情绪转折发生的时机：有效 judge 必须跟随声音线索，无法靠字面猜中。</p>
-<p><span class="claim claim-paper">论文</span> 论文把评测分成两种。native one-context judgment 直接给一段音频做真实判定；contrastive recoverability 把差异显式摆在一起，只检验模型能否恢复那条线索。实验发现，contrastive success 经常高估 native judge 的可靠性；相近的 aggregate accuracy 背后，也可能是完全不同的 perception 失败与 response-mapping 失败。</p>
-<p><span class="claim claim-self">本文归纳</span> 输入侧的第一处错记发生在转写完成之后：文本看起来完整，声音里的犹豫、强调和转折时机却没有进入记录。输入侧至少要保存原始音频、ASR 转写、韵律与情绪特征、时序切点，以及评测模型实际拿到的输入；再用固定文本、只改一类声音线索的反事实实验，分清“模型没有听出差异”和“听出后没有做出合适反应”。这项工作审计的是音频 judge，支持的是对评测输入做行为审计；用户满意度仍需其他证据。</p>
-<h2 id="3-播放边界-共同上下文的提交点">3. 播放边界：共同上下文的提交点</h2>
-<p><span class="claim claim-paper">论文</span> <a href="#ref-wang2026">PACE</a>（Alibaba Group，Wang et al. 2026）给时间线上的第二处错记命了名：Generative Context Mis-anchoring。服务端生成快于客户端播放时，模型已经把回复后半段写入 dialogue state，用户却还没听到。此时用户打断或使用指代，系统会基于一段从未成为共同上下文的内容继续推理。</p>
-<p><span class="claim claim-paper">论文</span> PACE 的修法是把 client playback boundary 设为 model-facing context 的提交点：打断后保留已播放内容，并从后续上下文排除未播放内容。在 108 个 GCM-Bench case 上，Referent Anchoring Accuracy 从 cancellation-only baseline 的 <strong>25.0%</strong> 提高到 <strong>96.3%</strong>；在 200 个 Full-Duplex-Bench v1 interruption 样本上，interruption response quality 保持不变。两组结果表明，这项上下文修复保留了原有的打断响应质量。</p>
-<p><span class="claim claim-self">本文归纳</span> 播放侧的状态因此至少有四种：<code>generated → queued → played</code> 是主路径，<code>cancelled</code> 是音频越过播放边界前的分支。只有真正播放的内容才有资格进入“用户可能听到”的共同上下文。PACE 的实现覆盖 browser voice assistant 的 audio-only projection，并使用 black-box speech model；playback clock 仍是工程代理，用户是否注意和理解每个 token 需要另行验证。</p>
-<h2 id="4-打断之后-上下文-生成状态与声学状态分别继承">4. 打断之后：上下文、生成状态与声学状态分别继承</h2>
-<p><span class="claim claim-paper">论文</span> 打断同时暴露三层连续性问题。第一层是对话上下文，由播放边界处理；第二层是合成侧的生成状态。<a href="#ref-casanova2026">VoiceChat-TTS</a>（NVIDIA，Casanova et al. 2026）针对的正是这一层：常规 TTS 按完整 utterance 生成，barge-in 会把合成状态整个切断；端到端 duplex 模型又常把 ASR、打断控制和高保真合成绑在同一个优化问题里。它直接消费 LLM 的 text-token stream，用 control token 处理 mid-utterance interruption，没有文本时输出 silence，打断后保留 KV cache。识别、打断控制与合成因此可以分开验收。</p>
-<p><span class="claim claim-paper">论文</span> 第三层是跨 segment 的声学状态。<a href="#ref-wen2026">X2Streaming-TTS</a>（X Square Robot，Wen et al. 2026）处理另一类断裂。等待整句文本再合成属于 pseudo-streaming；严格 token-level synthesis 又要同时面对未知前缀、segment 边界断裂，以及无限流只能保留有界 context 的冲突。它用 causal commitment 把歧义表达暂时保持为 provisional，再用 speech-state inheritance 跨 segment 携带完整 Code2Wav state 和选定 Talker state。论文报告严格 token-level 合成在大多数主客观指标上优于所测 pseudo-streaming 模型，单请求 median TTFT 为 <strong>15.8 ms</strong>，128 并发时为 <strong>260.8 ms</strong>。</p>
-<p><span class="claim claim-self">本文归纳</span> 两篇论文合起来给出“打断成功”的三个独立结果：输出及时停止、已共享的 dialogue context 得到保留、下一段声音延续原有 speaker identity 与韵律状态。三者共用一个 interruption pass rate 时，context owner、TTS owner 与 control-policy owner 会互相替代。continuation receipt 应该分项覆盖 KV、acoustic state、played span 和下一段首帧延迟。TTFT 与 boundary continuity 的证据停在 TTS 层，任务成功和用户偏好需要更高层的实验继续验证。</p>
-<h2 id="5-下一轮反应-局部-credit-的对齐单位">5. 下一轮反应：局部 credit 的对齐单位</h2>
-<p><span class="claim claim-paper">论文</span> 结果侧的错记来自 terminal reward。<a href="#ref-zhao2026">FACA</a>（Fudan University、Ant International，Zhao et al. 2026）指出，terminal reward 会把有效澄清、局部错误和后续修复压成同一个结果，无法定位哪一段互动改变了用户的下一轮行为。它把下一轮 reaction 对齐到前一个 user-to-user segment，构造 locally normalized reaction advantage，再与 verified terminal outcome advantage 合并。</p>
-<p><span class="claim claim-paper">论文</span> 在 simulator、可见对话、初始化、rollout 与优化配置都匹配的对照实验中，FACA 相对 outcome-only Interactive GRPO 把九领域平均提高 <strong>5.91 个百分点（8B）</strong> 和 <strong>10.22 个百分点（14B）</strong>。收益主要集中在 Telecom；在 8B 上随机化 reaction polarity 会消除该领域增益。这个消融把收益指向了 reaction 提供的方向信息。</p>
-<p><span class="claim claim-self">本文归纳</span> 把这类 reaction 信号接入全双工评测时，可以把最小对齐单位定义为“上一段实际播放内容 → 下一轮用户反应”：接受、自然续说、主动补充、重复问题、纠正、打断和退出，携带不同方向的局部证据。它带噪，也受用户个体差异影响；实验又在 simulator 上完成。务实做法是把它与任务结果合并，保留为带噪的局部证据；明确偏好仍需真实用户侧验证。</p>
-<h2 id="6-场景终态-三条独立的评测轴">6. 场景终态：三条独立的评测轴</h2>
-<p><span class="claim claim-paper">论文</span> 局部证据之上还有场景级终态。<a href="#ref-bhosale2026">DuplexWorld</a>（Centific、University of Maryland，Bhosale et al. 2026）把 voice agent 放进 banking、insurance、travel、healthcare、logistics 与 pathfinding 六个领域，覆盖 11 类对话、156 个 scenario 和 <strong>350+ 小时</strong>交互，同时保留 agentic、conversational 与 speech-naturalness 三条轴。</p>
-<p><span class="claim claim-paper">论文</span> 最佳系统的 Pass@1 为 <strong>0.490</strong>，turn-taking 为 <strong>0.653</strong>，DNSMOS 为 <strong>3.378</strong>。三条轴都留有明显缺口，且失败模式不同。一个声音自然但任务没完成的系统，与一个任务完成但频繁抢话的系统，经过平均后可能落成同一种“中等体验”。benchmark 的 world 与 scenario 有自己的分布，这些数值只描述该测试集；三轴差异则说明总分会隐藏不同的失败形态。</p>
-<p><span class="claim claim-paper">论文</span> <a href="#ref-ahmed2026">Multi-turn Conversational AI survey</a>（Qatar Computing Research Institute，Ahmed et al. 2026）把 text、AudioLLM、multimodal / omni-modal 与 tool agent 放在同一版图，指出模态能力的增长快于 session 内持续 coherence、persistent memory、跨轮 grounding、full-duplex interaction 与 robust evaluation 的闭合。</p>
-<p><span class="claim claim-self">本文归纳</span> 这篇 survey 提供的是研究版图边界：模态扩展与评测合同仍是两项独立工程，分轴与分层需要显式维护；它不承担独立实验结果。</p>
-<p><a id="7-三本账-分层评测与反事实归因"></a></p>
-<h2 id="7-对齐输入-播放和用户反应-再做单层对照">7. 对齐输入、播放和用户反应，再做单层对照</h2>
-<p><span class="claim claim-self">本文归纳</span> 输入、播放、连续性与反应四处时钟错记，共同反推出一次失败的最小记账结构。输入侧冻结系统实际取得的线索，播放侧冻结用户可能听到的位置，反应侧冻结下一轮暴露的局部后果。在每个播放切点同时保留这三类状态，一次交互的后果才能追溯到正确的责任模块。三类状态分别记入 evidence ledger、playback ledger 和 reaction ledger；场景级的总分掩盖是另一类问题，由分轴与 score decomposition 处理，不进账本。</p>
+<p>全双工语音评测若直接沿用单轮或回合制日志（按服务端生成文本记上下文、按整轮终局给分、按短对话测稳定性），会在四处发生状态错位：转写文本丢失副语言时序线索；服务端生成速度超过客户端播放速度时，未播文本污染后续上下文；打断与跨段合成切断声学连续性或淹没下一轮局部反馈；短轮次全部通过的模型，在数十分钟长会话中因 KV 初始化锚点被滑窗驱逐或事务记忆覆盖率极低（最佳仅 <strong>2.01%</strong>）而失效。</p>
+<p><span class="claim claim-self">本文归纳</span> 定位上述失败需要把评测状态拆成逐播放切点的三条记录（实际输入证据、客户端已播区间、下一轮局部反应）以及跨切点的长会话快照（KV 首个锚点、版本化记忆与响应窗口）。文中 <span class="claim claim-paper">论文</span>、<span class="claim claim-self">本文归纳</span> 等标签仅标识出处角色，定义见 <a href="../../meta/#claim-tags">本站约定</a>。</p>
+<h2 id="1-输入证据-转写固定时的副语言反事实">1. 输入证据：转写固定时的副语言反事实</h2>
+<p><span class="claim claim-paper">论文</span> <a href="#ref-miller2026">Counterfactual Audits</a>（Boston University，Miller et al. 2026）测试音频评测模型是否真正消费了声音信号：固定逐字 transcript 与候选回答，仅改变情绪、韵律或情绪转折发生的时机。论文区分两种测试口径——直接对单段音频判分的 <code>native one-context judgment</code>，以及将正反音频并列呈现的 <code>contrastive recoverability</code>。实测显示 contrastive 准确率系统性高估 native 判分可靠性：模型在成对显式对比中能找出的声音差异，在单样本部署判分中常被忽略，仅依赖文本表面风格作答（该实验针对音频 Judge，不直接衡量完整全双工系统）。</p>
+<h2 id="2-播放边界-以客户端已播区间作为共享上下文提交点">2. 播放边界：以客户端已播区间作为共享上下文提交点</h2>
+<p><span class="claim claim-paper">论文</span> <a href="#ref-wang2026">PACE</a>（Alibaba Group，Wang et al. 2026）定位了服务端生成时钟与客户端播放时钟脱节引发的 <code>Generative Context Mis-anchoring</code>：当生成快于播放且用户中途打断时，若模型把尚未播放的后半段回复留在对话历史中，后续指代消解就会锚定在用户从未听到的内容上。PACE 将模型可见上下文的提交点从生成完成推迟到客户端播放边界（<code>playback boundary</code>），打断时裁掉未越过播放边界的 <code>queued / cancelled</code> 片段并保留已播前缀。在 108 个 <code>GCM-Bench</code> 案例上，指代锚定准确率从仅取消音频播放的基线 <strong>25.0%</strong> 升至 <strong>96.3%</strong>，并在 200 个 <code>Full-Duplex-Bench v1</code> 打断样本上保持原有打断响应质量。</p>
+<h2 id="3-打断与流式合成-kv-生成态与跨段声学态继承">3. 打断与流式合成：KV 生成态与跨段声学态继承</h2>
+<p>打断不仅截断文本上下文，还会切断语音合成状态：</p>
+<ul>
+<li><strong>打断后的生成态保留</strong>：<span class="claim claim-paper">论文</span> <a href="#ref-casanova2026">VoiceChat-TTS</a>（NVIDIA，Casanova et al. 2026）针对整句 TTS 遇打断即丢弃状态、而端到端双工模型又把识别/打断/合成耦合在同一黑盒的问题，让 TTS 直接消费 LLM 文本 token 流，通过显式控制 token 执行句中打断、无文本时输出静音，并在打断后保留合成侧 KV cache，使打断控制与声学合成可独立灰度和验收。</li>
+<li><strong>跨切段的声学态继承</strong>：<span class="claim claim-paper">论文</span> <a href="#ref-wen2026">X2Streaming-TTS</a>（X Square Robot，Wen et al. 2026）解决严格逐 token 合成中的未知前缀歧义与分段边界音色断裂：用 <code>causal commitment</code> 将歧义前缀暂标为待定并按容量与标点切段，再通过 <code>speech-state inheritance</code> 跨段传递完整 <code>Code2Wav</code> 状态与选定 <code>Talker</code> 历史状态，单请求中位首帧延迟（TTFT）达 <strong>15.8 ms</strong>（128 并发下 <strong>260.8 ms</strong>），主客观连续性优于整句伪流式基线。</li>
+</ul>
+<h2 id="4-局部信用与场景分轴-下一轮用户反应与三轴正交终态">4. 局部信用与场景分轴：下一轮用户反应与三轴正交终态</h2>
+<p><span class="claim claim-paper">论文</span> <a href="#ref-zhao2026">FACA</a>（复旦大学、蚂蚁国际，Zhao et al. 2026）针对终局标量奖励把有效澄清、中途失误与事后补救混为同一分数的问题，将用户的**下一轮反应（next-turn reaction）**对齐到前一个 <code>user-to-user</code> 交互片段，构造局部归一化的反应优势并与已验证终局优势相加。在相同模拟器、初始化与采样预算下，FACA 较纯终局奖励的 Interactive GRPO 在九个领域将 8B 与 14B 模型平均成功率分别提高 <strong>+5.91</strong> 与 <strong>+10.22 个百分点</strong>（收益主要集中于 Telecom 排障场景；在 8B 上随机打乱反应极性会彻底消除该增益，验证了信用来自反应方向信号，但模拟器反应不等同于真实语音用户偏好强度）。</p>
+<p>在完整任务层面，<span class="claim claim-paper">论文</span> <a href="#ref-bhosale2026">DuplexWorld</a>（Centific、马里兰大学，Bhosale et al. 2026）在金融、医保、物流等 6 个领域、156 个场景与 <strong>350+ 小时</strong>语音交互上并行测量任务完成（<code>Pass@1</code>）、话轮协调（<code>turn-taking</code>）与语音自然度（<code>DNSMOS</code>）：最优被测系统的三项得分分别为 <strong>0.490</strong>、<strong>0.653</strong> 与 <strong>3.378</strong>，各轴失败分布互不共线，合并单一总分会掩盖抢话或任务漏执行。</p>
+<h2 id="5-长对话退化-kv-初始化锚点驱逐-事务记忆权衡与参与窗口">5. 长对话退化：KV 初始化锚点驱逐、事务记忆权衡与参与窗口</h2>
+<p>短回合基准无法暴露数十分钟运行后的状态退化，近期三项工作分别定位了长会话中的三类独立失效：</p>
+<ul>
+<li><strong>滑窗驱逐首 KV 锚点与近期自回声强化</strong>：<span class="claim claim-paper">论文</span> <a href="#ref-kimcollapse2026">FD-LHB</a>（KAIST、庆熙大学，Kim et al. 2026）指出，全双工模型在监听期也逐帧生成 token，常规上下文窗口数分钟即耗尽；五个被测全双工模型在受控长重放或与 LLM 对手交互中均发生退化。受控实验证明，滑窗模型的乱码与长沉默源于<strong>首个 KV 条目被驱逐（Initialization-Anchor Eviction，训练分块始终以该锚点起手）</strong>，而复读源于近期自生成词元的自强化。仅固定首 KV 条目并更新其位置索引（<code>IAP</code>，无需像 StreamingLLM 重排整块缓存），配合带延长 <code>&lt;PAD&gt;</code> 沉默保护的双工重复惩罚（<code>DRP</code>），零重训、零额外显存即可在 1 小时实时重放与交互中显著压低复读、沉默与乱码。</li>
+<li><strong>版本化事务记忆与打断停止速度的权衡</strong>：<span class="claim claim-paper">论文</span> <a href="#ref-li2026">DuplexLedger</a>（南洋理工大学、北京大学等，Li et al. 2026）用 1,094 个双语持久会话、显式 <code>Write / Update / Ignore / Retain</code> 事件标注及 6,564 次同会话核查测试持久记忆：五个全双工模型最佳全会话末态事实覆盖率仅 <strong>2.01%</strong>。在冻结 <code>MiniCPM-o 4.5</code> 上外挂 8.92M 参数的 <code>ACT-Mem</code> sidecar（事件控制器 + 版本化账本 + 类型化检索器）后，219 个留出会话的最新值准确率（latest-value accuracy）从 <strong>4.11%</strong> 升至 <strong>8.68%</strong>（<code>+4.57 pp</code>，95% CI <code>[1.60, 7.53]</code>），过时断言与干扰采纳分别下降 <code>0.22 pp</code> 与 <code>2.28 pp</code>；但全会话完整覆盖率仅从 <code>1.27%</code> 变至 <code>2.00%</code>（95% CI <code>[-0.49, 1.99]</code>，跨零），且<strong>拖慢了打断停止响应（interruption stopping）</strong>。</li>
+<li><strong>低平均延迟下的窗口漏响与中途改口失败</strong>：<span class="claim claim-paper">论文</span> <a href="#ref-chen2026">DIVE</a>（华中科技大学、Princeton University，Chen et al. 2026）在 525 个带精细时间窗的连续音视频流上拆分响应质量、参与决策与时机：头部实时模型（<code>Gemini-3.1-Flash-Live</code> 均分 <code>56.38</code>、<code>GPT-Realtime-2.1</code> <code>51.93</code>、<code>Qwen3.5-Omni-Plus-Realtime</code> <code>47.07</code>）平均响应延迟均已低于 1 秒，但有效窗口响应率仍 <strong>≤53.77%</strong>，且三款模型在接收新信息时动态修改进行中回复的子项（<code>ORA</code>）上得分一致最低。</li>
+</ul>
+<h2 id="6-分层记账与单层反事实定位">6. 分层记账与单层反事实定位</h2>
 <figure class="diagram">
 <svg width="100%" viewBox="0 0 820 620" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="ledger-title ledger-desc">
 <title id="ledger-title">全双工 Agent 评测的三本账</title>
@@ -581,27 +523,27 @@ footer.brief-foot a:hover { color: var(--text); }
 <style>.t{font-family:-apple-system,'PingFang SC','Microsoft YaHei',sans-serif}.main{fill:#e6edf3}.sub{fill:#8b97a4}.mint{fill:#5fd0c8}.panel{fill:url(#panelGrad);stroke:#2a3441;stroke-width:1.05}.node{fill:url(#nodeGrad);stroke:#3a4655;stroke-width:1}.pseudo{fill:url(#pseudoGrad);stroke:#8b97a4;stroke-width:1;stroke-dasharray:1 7}.edge{fill:none;stroke:#5fd0c8;stroke-width:1.35;marker-end:url(#arrow)}.soft{fill:none;stroke:#2a3441;stroke-width:1.05}.dash{fill:none;stroke:#5fd0c8;stroke-width:1.2;stroke-dasharray:7 5}</style>
 </defs>
 <rect x="10" y="10" width="800" height="600" rx="22" fill="#0d1219" stroke="#2a3441"/>
-<text class="t main" x="36" y="50" font-size="24" font-weight="700">全双工 Agent 评测，要对齐三本账</text>
-<text class="t sub" x="36" y="75" font-size="13">每本账回答一个不同问题；越过边界的 receipt 才能进入下一层。</text>
+<text class="t main" x="36" y="50" font-size="24" font-weight="700">全双工 Agent 评测的三本逐切点账</text>
+<text class="t sub" x="36" y="75" font-size="13">单切点冻结输入证据、已播区间与下轮反应；跨切点用快照追踪 KV 锚点与事务记忆。</text>
 <rect class="panel" x="30" y="98" width="760" height="126" rx="18" filter="url(#shadow)"/>
 <text class="t mint" x="50" y="126" font-size="14" font-weight="700">1 · EVIDENCE LEDGER</text>
-<text class="t sub" x="224" y="126" font-size="12.5">模型实际拿到了什么</text>
+<text class="t sub" x="224" y="126" font-size="12.5">模型实际消费的输入线索</text>
 <rect class="node" x="50" y="146" width="132" height="52" rx="11"/>
 <text class="t main" x="116" y="168" text-anchor="middle" font-size="14">原始音频</text>
 <text class="t sub" x="116" y="187" text-anchor="middle" font-size="11.5">capture clock</text>
 <rect class="node" x="228" y="146" width="132" height="52" rx="11"/>
 <text class="t main" x="294" y="168" text-anchor="middle" font-size="14">ASR 转写</text>
-<text class="t sub" x="294" y="187" text-anchor="middle" font-size="11.5">语义</text>
+<text class="t sub" x="294" y="187" text-anchor="middle" font-size="11.5">字面语义</text>
 <rect class="node" x="406" y="146" width="142" height="52" rx="11"/>
 <text class="t main" x="477" y="168" text-anchor="middle" font-size="14">韵律 · 情绪</text>
 <text class="t sub" x="477" y="187" text-anchor="middle" font-size="11.5">timing cut</text>
 <rect class="node" x="594" y="140" width="170" height="64" rx="12" stroke="#5fd0c8"/>
 <text class="t main" x="679" y="166" text-anchor="middle" font-size="14">输入 receipt</text>
-<text class="t sub" x="679" y="187" text-anchor="middle" font-size="11.5">评测模型实际取得的输入</text>
+<text class="t sub" x="679" y="187" text-anchor="middle" font-size="11.5">反事实检验副语言敏感度</text>
 <path class="edge" d="M182 172 H218"/><path class="edge" d="M360 172 H396"/><path class="edge" d="M548 172 H584"/>
 <rect class="panel" x="30" y="242" width="760" height="154" rx="18" filter="url(#shadow)"/>
 <text class="t mint" x="50" y="270" font-size="14" font-weight="700">2 · PLAYBACK LEDGER</text>
-<text class="t sub" x="232" y="270" font-size="12.5">用户可能听到了哪里</text>
+<text class="t sub" x="232" y="270" font-size="12.5">越过客户端播放边界的区间</text>
 <rect class="node" x="50" y="290" width="116" height="48" rx="11"/>
 <text class="t main" x="108" y="320" text-anchor="middle" font-size="14">generated</text>
 <rect class="node" x="214" y="290" width="116" height="48" rx="11"/>
@@ -618,13 +560,13 @@ footer.brief-foot a:hover { color: var(--text); }
 <rect class="pseudo" x="214" y="350" width="116" height="32" rx="10"/>
 <text class="t sub" x="272" y="371" text-anchor="middle" font-size="12.5">cancelled</text>
 <path class="soft" d="M272 338 V350"/>
-<text class="t sub" x="342" y="371" font-size="11.5">播放前分支，不写入共享上下文</text>
+<text class="t sub" x="342" y="371" font-size="11.5">播放前截断，禁止写入对话历史</text>
 <rect class="panel" x="30" y="414" width="760" height="130" rx="18" filter="url(#shadow)"/>
 <text class="t mint" x="50" y="442" font-size="14" font-weight="700">3 · REACTION LEDGER</text>
-<text class="t sub" x="230" y="442" font-size="12.5">下一轮暴露了什么局部后果</text>
+<text class="t sub" x="230" y="442" font-size="12.5">对齐上一段已播内容的局部反应</text>
 <rect class="node" x="50" y="465" width="160" height="48" rx="11"/>
 <text class="t main" x="130" y="486" text-anchor="middle" font-size="14">上一段 played span</text>
-<text class="t sub" x="130" y="504" text-anchor="middle" font-size="11.5">对齐单位</text>
+<text class="t sub" x="130" y="504" text-anchor="middle" font-size="11.5">信用归因单位</text>
 <path class="edge" d="M210 489 H256"/>
 <rect class="node" x="266" y="465" width="104" height="48" rx="11"/>
 <text class="t main" x="318" y="494" text-anchor="middle" font-size="14">接受</text>
@@ -638,206 +580,75 @@ footer.brief-foot a:hover { color: var(--text); }
 <path class="soft" d="M370 489 H384 M488 489 H502 M606 489 H620"/>
 <path class="dash" d="M679 204 V232 M687 374 V404"/>
 <rect x="132" y="566" width="556" height="34" rx="17" fill="#101a20" stroke="#5fd0c8" stroke-width="1.1"/>
-<text class="t main" x="410" y="588" text-anchor="middle" font-size="14">输入证据 + 实际播放 + 后续反应 → 可定位、可复现的失败 owner</text>
+<text class="t main" x="410" y="588" text-anchor="middle" font-size="14">单切点三本账 + 跨切点 KV 锚点/事务记忆快照 → 隔离各模块故障</text>
 </svg>
-<figcaption>三本账分别保留模型取得的证据、真正播放的内容和用户后续反应；跨层对齐后，失败才有明确 owner。</figcaption>
+<figcaption>图 1：逐切点冻结输入证据、已播区间与下轮反应，跨切点追踪 KV 锚点与版本化记忆。</figcaption>
 </figure>
-<p><span class="claim claim-self">本文归纳</span> 三本账要能诊断，离不开反事实。全双工链路耦合很强，端到端 A/B 会让多个变量同时变化；更有诊断力的做法是固定上一层、只改当前边界：</p>
+<p><span class="claim claim-self">本文归纳</span> 全双工链路耦合紧密，端到端汇总分无法定位责任模块；评测时应固定上游状态、单次只扰动一层边界：</p>
 <table>
 <thead>
 <tr>
-<th>反事实</th>
-<th>固定什么</th>
-<th>只改变什么</th>
-<th>能定位的失败</th>
+<th>故障定位层</th>
+<th>必记状态字段</th>
+<th>单层反事实 / 受控对照</th>
+<th>对应指标与实证锚点</th>
 </tr>
 </thead>
 <tbody>
 <tr>
-<td>音频证据</td>
-<td>transcript、任务、回答候选</td>
-<td>affect / prosody / timing</td>
-<td>perception 与 response mapping</td>
+<td><strong>副语言感知</strong></td>
+<td>原始音频、转写、情绪/韵律切点</td>
+<td>固定转写与候选，仅替换韵律或转折时点</td>
+<td>native vs contrastive 判分差（Counterfactual Audits）</td>
 </tr>
 <tr>
-<td>播放切点</td>
-<td>用户输入、生成内容、模型</td>
-<td>played / unplayed boundary</td>
-<td>context mis-anchoring</td>
+<td><strong>上下文提交</strong></td>
+<td>generated / queued / played / cancelled 时间戳</td>
+<td>固定输入与模型，切换生成提交 vs 播放边界提交</td>
+<td>打断后指代锚定率 25.0%→96.3%（PACE）</td>
 </tr>
 <tr>
-<td>状态继承</td>
-<td>文本流、speaker、打断点</td>
-<td>reset / inherit KV 与 speech state</td>
-<td>声学连续性与恢复延迟</td>
+<td><strong>合成连续性</strong></td>
+<td>打断点 TTS KV cache 与跨段声学状态哈希</td>
+<td>固定文本流与打断点，对比状态重置 vs 状态继承</td>
+<td>首帧延迟 15.8 ms、跨段音色连续性（VoiceChat / X2Streaming）</td>
 </tr>
 <tr>
-<td>下一轮反馈</td>
-<td>轨迹、terminal outcome</td>
-<td>reaction polarity 或对齐位置</td>
-<td>局部 credit 是否来自用户反应</td>
+<td><strong>局部交互信用</strong></td>
+<td>上一段 played span 与下一轮用户反应极性</td>
+<td>固定轨迹与终局奖励，随机打乱反应极性作消融</td>
+<td>九域成功率 +5.91/+10.22 pp（FACA）</td>
 </tr>
 <tr>
-<td>场景分轴</td>
-<td>scenario 与系统版本</td>
-<td>metric aggregation</td>
-<td>总分是否掩盖独立失败</td>
+<td><strong>长会话与记忆</strong></td>
+<td>首 KV 锚点存活、pre/post 事务账本、响应时间窗</td>
+<td>1 小时滑窗锚点固定（IAP/DRP）；记忆外挂前后打断耗时对比</td>
+<td>time-to-collapse、latest-value 4.11%→8.68%、窗口命中 ≤53.77%（FD-LHB / DuplexLedger / DIVE）</td>
 </tr>
 </tbody>
 </table>
-<p><span class="claim claim-self">本文归纳</span> 这五组实验对应六个可调旋钮：evidence channel、commit clock、continuation state、credit horizon、score decomposition 和 counterfactual unit。它们把评测单位从“同一段音频算一个 case”扩展为连续状态机：每个 playback cut 都有输入证据、已生效内容、保留状态和后续反应。</p>
-<p><span class="claim claim-self">本文归纳</span> 落到指标上，可以先分层、再决定是否汇总：</p>
-<table>
-<thead>
-<tr>
-<th>层</th>
-<th>核心问题</th>
-<th>最小 receipt</th>
-<th>典型指标</th>
-</tr>
-</thead>
-<tbody>
-<tr>
-<td>Evidence</td>
-<td>系统实际取得了什么线索</td>
-<td>input projection + counterfactual id</td>
-<td>cue sensitivity、native/contrastive gap</td>
-</tr>
-<tr>
-<td>Playback</td>
-<td>用户可能听到哪里</td>
-<td>played span + cancellation boundary</td>
-<td>referent anchoring、late/cancelled span</td>
-</tr>
-<tr>
-<td>Continuation</td>
-<td>打断或切段后保留什么</td>
-<td>KV / acoustic / dialogue state hash</td>
-<td>boundary continuity、TTFT、speaker identity</td>
-</tr>
-<tr>
-<td>Reaction</td>
-<td>下一轮暴露什么局部后果</td>
-<td>prior played span + reaction</td>
-<td>correction、repeat、accept、segment advantage</td>
-</tr>
-<tr>
-<td>Scenario</td>
-<td>完整任务是否成立</td>
-<td>task artifact + session trace</td>
-<td>Pass@1、turn-taking、naturalness、safety</td>
-</tr>
-</tbody>
-</table>
-<p><span class="claim claim-self">本文归纳</span> 任一层通过，只证明状态在该接口保持连续。音频 judge 用到韵律之后，播放内容仍要单独核验；TTS 跨段连续之后，任务结果仍要单独核验；任务成功之后，多轮纠正成本仍要单独核验。七个来源在这条链上各居一层，也各有不能越过的边界：</p>
-<table>
-<thead>
-<tr>
-<th>来源</th>
-<th>支持的层</th>
-<th>不能支持</th>
-</tr>
-</thead>
-<tbody>
-<tr>
-<td>Counterfactual Audits</td>
-<td>输入证据的行为审计</td>
-<td>完整系统判定、用户满意度</td>
-</tr>
-<tr>
-<td>PACE</td>
-<td>播放边界作为上下文提交点</td>
-<td>用户实际注意或理解已播内容</td>
-</tr>
-<tr>
-<td>VoiceChat-TTS</td>
-<td>打断后生成状态（KV）继承</td>
-<td>任务成功、用户偏好</td>
-</tr>
-<tr>
-<td>X2Streaming-TTS</td>
-<td>跨 segment 声学状态继承与 TTS 层延迟</td>
-<td>互动层面的任务成功</td>
-</tr>
-<tr>
-<td>FACA</td>
-<td>下一轮反应的局部 credit</td>
-<td>真实语音用户的偏好强度</td>
-</tr>
-<tr>
-<td>DuplexWorld</td>
-<td>场景级三轴终态</td>
-<td>任一线上产品的线上质量</td>
-</tr>
-<tr>
-<td>Multi-turn survey</td>
-<td>研究版图与评测维度边界</td>
-<td>独立性能结论</td>
-</tr>
-</tbody>
-</table>
-<h2 id="8-工程代理-用户证据与因果缺口">8. 工程代理、用户证据与因果缺口</h2>
-<p><span class="claim claim-self">本文归纳</span> 六个容易混用的评测对象需要分开计数：</p>
-<table>
-<thead>
-<tr>
-<th>评测对象</th>
-<th>当前证据支持</th>
-<th>仍需补充的证据</th>
-</tr>
-</thead>
-<tbody>
-<tr>
-<td>播放边界</td>
-<td>音频可能抵达用户</td>
-<td>用户是否注意与理解</td>
-</tr>
-<tr>
-<td>共同上下文</td>
-<td>系统侧共享假设的截止点</td>
-<td>用户是否记住已播内容</td>
-</tr>
-<tr>
-<td>TTS 连续性</td>
-<td>声学状态跨打断与切段延续</td>
-<td>对话策略是否正确</td>
-</tr>
-<tr>
-<td>局部 reaction credit</td>
-<td>前一个 user-to-user segment 的训练信号</td>
-<td>与实际播放内容的因果关系、明确偏好</td>
-</tr>
-<tr>
-<td>终态任务结果</td>
-<td>任务产物成立</td>
-<td>过程成本与纠正轮次</td>
-</tr>
-<tr>
-<td>真实用户体验</td>
-<td>注意、理解与满意</td>
-<td>现有七个来源缺少直接测量</td>
-</tr>
-</tbody>
-</table>
-<p><span class="claim claim-self">本文归纳</span> 证据链还在两个地方断掉。其一，reaction 会混入人格、任务难度、环境噪声和用户策略：礼貌性继续、系统错误导致的打断和用户目标的自然变化携带完全不同的方向信息，使用前必须分开计数；而 FACA 的实验在 simulator 上完成，方向信息能否迁移到真实语音用户仍待验证。其二，七个来源之间留有一段因果空白：VoiceChat-TTS 与 X2Streaming-TTS 证明了可保留的生成状态与声学状态，PACE 证明了播放边界对上下文一致性的作用，DuplexWorld 与 FACA 在更长 horizon 上观察任务与下一轮后果；哪类低层 continuity 改善能稳定转成更少的纠正、更高的任务成功或更自然的话轮，仍缺统一的端到端消融。分层验收能保留这段因果缺口，汇总分数会把它重新压平。</p>
-<p><span class="claim claim-self">本文归纳</span> 近期更实用的完成标准因此是让三本账能回放、能对齐、能做单层反事实。系统取得了什么输入、哪些内容越过了播放边界、下一轮暴露了什么反应，三条证据链闭合之后，“体验不好”才会变成一处能定位、能复现的失败；而从“能定位的失败”到“被证明的体验提升”，还隔着一层现有来源都没有跨过的用户证据。</p>
+<p><span class="claim claim-self">本文归纳</span> 上述九项实验均未在本地独立复现，且现有文献在底层连续性（播放对齐、TTS 状态继承、首 KV 锚点保留）与高层多轮任务恢复率之间仍缺乏统一的端到端联合消融；实操中更稳妥的做法是先分轴保留上述五层指标（如 DuplexWorld 的任务/话轮/音质三轴与 DuplexLedger 的记忆/打断双指标），避免加权总分掩盖负向权衡。</p>
 <h2 id="reference">Reference</h2>
 
 <ol class="ref-list">
 
-<li><a id="ref-miller2026"></a> <strong>[Do Audio Language Models Use Paralinguistic Evidence? Counterfactual Audits for Response Evaluation]</strong> Kevin Miller, Arjun Chandra, Venkatesh Saligrama；Boston University；2026. <a href="https://arxiv.org/abs/2608.06718">arXiv:2608.06718</a>。用于固定 transcript 的副语言反事实、native 与 contrastive judge 诊断。[arXiv 论文]</li>
+<li><a id="ref-miller2026"></a> <strong>[Do Audio Language Models Use Paralinguistic Evidence? Counterfactual Audits for Response Evaluation]</strong> Kevin Miller, Arjun Chandra, Venkatesh Saligrama；Boston University；2026. <a href="https://arxiv.org/abs/2608.06718">arXiv:2608.06718</a>。固定 transcript 的副语言反事实，以及 native 与 contrastive judge 偏差诊断。[arXiv 论文]</li>
 
-<li><a id="ref-wang2026"></a> <strong>[PACE: A Playback-Aligned Context Engine for LLM-Based Full-Duplex Voice Dialogue]</strong> Shibo Wang, Zicheng Zhang, Libo Wang, Junfeng Ma；Alibaba Group；2026. <a href="https://arxiv.org/abs/2608.07631">arXiv:2608.07631</a>。用于 playback-aligned context、GCM-Bench 与打断后的 referent anchoring。[arXiv 论文]</li>
+<li><a id="ref-wang2026"></a> <strong>[PACE: A Playback-Aligned Context Engine for LLM-Based Full-Duplex Voice Dialogue]</strong> Shibo Wang, Zicheng Zhang, Libo Wang, Junfeng Ma；Alibaba Group；2026. <a href="https://arxiv.org/abs/2608.07631">arXiv:2608.07631</a>。客户端播放边界上下文提交与打断后指代锚定（25.0%→96.3%）。[arXiv 论文]</li>
 
-<li><a id="ref-bhosale2026"></a> <strong>[DuplexWorld: Can voice agents help you get through the day?]</strong> Aryan Vijay Bhosale, Harshit Rajgarhia, Akhil Pothanapalli, Asif Shaik, Abhishek Mukherji, Dinesh Manocha；Centific Global Solutions Inc.、University of Maryland；2026. <a href="https://arxiv.org/abs/2608.10716">arXiv:2608.10716</a>。用于现实场景的 agentic、conversational 与 speech-naturalness 分轴评测。[arXiv 论文]</li>
+<li><a id="ref-bhosale2026"></a> <strong>[DuplexWorld: Can voice agents help you get through the day?]</strong> Aryan Vijay Bhosale, Harshit Rajgarhia, Akhil Pothanapalli, Asif Shaik, Abhishek Mukherji, Dinesh Manocha；Centific Global Solutions Inc.、University of Maryland；2026. <a href="https://arxiv.org/abs/2608.10716">arXiv:2608.10716</a>。350+ 小时多场景 agentic、conversational 与 speech-naturalness 三轴正交评测。[arXiv 论文]</li>
 
-<li><a id="ref-casanova2026"></a> <strong>[VoiceChat-TTS: A Low-Latency Continuous Speech Synthesis Model for Interactive Agents]</strong> Edresson Casanova, Jaehyeon Kim, Mariana Graterol Fuenmayor, Shehzeen Hussain, Viacheslav Klimkov, Valentin Mendelev, Mikyas Desta, Paarth Neekhara, Piotr Zelasko, Chen Chen, Elena Rastorgueva, Ke Hu, Ankita Pasad, Xuesong Yang, Aya Alja'fari, Rajarshi Roy, Rohan Badlani, Jason Roche, Jason Li, Zhehuai Chen；NVIDIA Corporation；2026. <a href="https://arxiv.org/abs/2608.13831">arXiv:2608.13831</a>。用于连续 text-token TTS、control-token interruption 与 KV continuation。[arXiv 论文]</li>
+<li><a id="ref-casanova2026"></a> <strong>[VoiceChat-TTS: A Low-Latency Continuous Speech Synthesis Model for Interactive Agents]</strong> Edresson Casanova, Jaehyeon Kim, Mariana Graterol Fuenmayor, Shehzeen Hussain, Viacheslav Klimkov, Valentin Mendelev, Mikyas Desta, Paarth Neekhara, Piotr Zelasko, Chen Chen, Elena Rastorgueva, Ke Hu, Ankita Pasad, Xuesong Yang, Aya Alja'fari, Rajarshi Roy, Rohan Badlani, Jason Roche, Jason Li, Zhehuai Chen；NVIDIA Corporation；2026. <a href="https://arxiv.org/abs/2608.13831">arXiv:2608.13831</a>。逐 token 连续 TTS、控制 token 句中打断与打断后 KV cache 保留。[arXiv 论文]</li>
 
-<li><a id="ref-zhao2026"></a> <strong>[Towards Better Agents for Multi-Turn User Interaction: The Next User Turn Is More Than Context]</strong> Yiwen Zhao, Zhihao Wen, Yuchen Mao, Mingxuan Jiang, Yihao Hu, Pan Wang, Xin Zhang, Wei Wu；Fudan University、Ant International, Ant Group；2026. <a href="https://arxiv.org/abs/2608.17499">arXiv:2608.17499</a>。用于 next-turn reaction、FACA 局部 credit 与 polarity 消融。[arXiv 论文]</li>
+<li><a id="ref-zhao2026"></a> <strong>[Towards Better Agents for Multi-Turn User Interaction: The Next User Turn Is More Than Context]</strong> Yiwen Zhao, Zhihao Wen, Yuchen Mao, Mingxuan Jiang, Yihao Hu, Pan Wang, Xin Zhang, Wei Wu；Fudan University、Ant International, Ant Group；2026. <a href="https://arxiv.org/abs/2608.17499">arXiv:2608.17499</a>。下一轮用户反应对齐前一片段的 FACA 局部信用分配与极性打乱消融。[arXiv 论文]</li>
 
-<li><a id="ref-ahmed2026"></a> <strong>[Multi-turn Conversational AI from Text to Multimodal Interaction: Data, Models, Evaluation, and Open Challenges]</strong> Syeda Faiza Ahmed, Zien Sheikh Ali, Hunzalah Hassan Bhatti, Firoj Alam, Shammur Absar Chowdhury；Qatar Computing Research Institute, Qatar；2026. <a href="https://arxiv.org/abs/2608.17605">arXiv:2608.17605</a>。用于多轮、跨模态与 full-duplex evaluation 的研究版图和边界。[arXiv survey]</li>
+<li><a id="ref-wen2026"></a> <strong>[X2Streaming-TTS: Causal Token-Level Text-to-Speech from Streaming Text with Speech-State Inheritance]</strong> Rime Wen, Zehan Liu, Shawn Qin, Lights Shi, Roy Gan, Hao Wang, Qian Wang；X Square Robot；2026. <a href="https://arxiv.org/abs/2608.18661">arXiv:2608.18661</a>。causal commitment、跨切段 speech-state inheritance 与 15.8 ms TTFT 评测。[arXiv 论文]</li>
 
-<li><a id="ref-wen2026"></a> <strong>[X2Streaming-TTS: Causal Token-Level Text-to-Speech from Streaming Text with Speech-State Inheritance]</strong> Rime Wen, Zehan Liu, Shawn Qin, Lights Shi, Roy Gan, Hao Wang, Qian Wang；X Square Robot；2026. <a href="https://arxiv.org/abs/2608.18661">arXiv:2608.18661</a>。用于 causal commitment、speech-state inheritance 与严格 token-level TTS 延迟结果。[arXiv 论文]</li>
+<li><a id="ref-kimcollapse2026"></a> <strong>[Why Full-Duplex Speech Models Collapse in Long Conversations]</strong> Yeonju Kim, Bella Godiva, Se Jin Park, Yong Man Ro；KAIST、Kyung Hee University；2026. <a href="https://arxiv.org/abs/2610.32349">arXiv:2610.32349</a>。长会话退化诊断（首 KV 锚点驱逐与自回声强化）及 IAP / DRP 零重训缓解实验。[arXiv 论文]</li>
+
+<li><a id="ref-li2026"></a> <strong>[DuplexLedger: Benchmarking Transactional Memory in Full-Duplex Speech Agents]</strong> Yuxuan Li, Xiangchen Guan, Kunrong Li, Jin Wang, Kaiwen Luo, Yang Xiao, Yufei Guo, Zhisheng Chen, Liang Lin, Kun Wang；Nanyang Technological University、Peking University、Beijing University of Technology 等；2026. <a href="https://arxiv.org/abs/2610.27581">arXiv:2610.27581</a>。1,094 会话事务记忆基准、ACT-Mem latest-value 修订增益与打断停止延迟权衡。[arXiv 论文]</li>
+
+<li><a id="ref-chen2026"></a> <strong>[DIVE: Benchmarking Full-Duplex Interaction with Visual Engagement in Continuous Streams]</strong> Yuhang Chen, Guangyue Liu, Shilong Liu；Huazhong University of Science and Technology、Princeton University；2026. <a href="https://arxiv.org/abs/2610.28405">arXiv:2610.28405</a>。连续流参与决策、响应时间窗命中率（≤53.77%）与进行中改口（ORA）分轴评测。[arXiv 论文]</li>
 
 </ol>
 
