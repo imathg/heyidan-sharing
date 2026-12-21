@@ -471,23 +471,23 @@ footer.brief-foot a:hover { color: var(--text); }
   <div class="machine-bar">
     <span class="dot"></span>auto-generated brief
     <span class="sep">·</span> pipeline reduce
-    <span class="sep">·</span> 9 sources
+    <span class="sep">·</span> 10 sources
     <span class="sep">·</span> edition 2026-08-09
   </div>
 
   <h1 class="brief-title">Agent Harness 如何学习：状态读写策略与运行代码演化</h1>
   <div class="brief-meta">
     <span class="item"><span class="k">date</span> <span class="v">2026-08-09</span></span>
-    <span class="item"><span class="k">sources</span> <span class="v">9</span></span>
+    <span class="item"><span class="k">sources</span> <span class="v">10</span></span>
     <span class="item"><span class="k">domain</span> <span class="v"><a href="../#claude-code-ecosystem" style="color:inherit;text-decoration:none;border-bottom:1px dotted var(--accent-deep);">claude-code-ecosystem</a></span></span>
     <span class="item"><span class="k">slug</span> <span class="v">learnable-agent-harness</span></span>
   </div>
 
-<p class="brief-revision">修订 <time datetime="2026-09-06">2026-09-06</time>：<span class="revision-note">区分两类学习对象，撤回固定流程与安全能力的错误对应；新策略checkpoint仍需评测后上线。</span></p>
+<p class="brief-revision">修订 <time datetime="2026-10-04">2026-10-04</time>：<span class="revision-note">补入 recovery 的成对反事实证据：异常检测不等于值得介入，恢复必须同时计算 rescue 与 harm。</span></p>
   <article class="body" id="brief-body">
 <!-- domain: claude-code-ecosystem -->
 <!-- edition_date: 2026-08-09 -->
-<p><span class="claim claim-self">本文归纳</span> 让 Agent 从运行经验中改进，有两种不同的做法：训练模型更好地使用已有的状态读写接口，或者修改 Harness 中负责核验、修复和上下文组装的代码。前者改变既有动作的选择，后者会改变整个执行系统的行为。本文比较这两类学习对象，并说明它们分别需要什么反馈和验证。</p>
+<p><span class="claim claim-self">本文归纳</span> 让 Agent 从运行经验中改进，有两种不同的做法：训练模型更好地使用已有的状态读写接口，或者修改 Harness 中负责核验、修复和上下文组装的代码。前者改变既有动作的选择，后者会改变整个执行系统的行为。本文比较这两类学习对象，并说明它们分别需要什么反馈和验证；其中，检测到失败与决定是否恢复是两个不同的判断。</p>
 <p>这里的 <strong>Harness</strong> 指模型外负责状态、工具执行与结果核验的程序。例如，模型声称任务完成后，Harness 检查实际产物；工具返回新状态后，Harness 决定怎样保存它、怎样处理旧记录。下文把这些职责称为“运行时控制面”。固定工作流、可训练策略和候选代码修改都可以作用于这一层，并不对应安全能力由弱到强的必然次序。</p>
 <blockquote>
 <p>正文每条 claim 都带 <code>[论文]</code> / <code>[tech report]</code> / <code>[个人实验]</code> / <code>[本文归纳]</code> 四档 tag 之一。tag 体系见 <a href="../../meta/#claim-tags">本站约定</a>。</p>
@@ -638,7 +638,9 @@ footer.brief-foot a:hover { color: var(--text); }
 <p><span class="claim claim-paper">论文</span> <a href="#ref-raj2026">Model or Harness?</a>（Scale AI，Raj et al. 2026）将 41 类 Agent failure 定位到 interaction edge 上：模型与 context、memory、tool、local environment、external environment、owner、grader 或其他模型之间都可能产生故障。每条 failure 还带一个 <code>fault side</code>，标出修复应落在哪个组件。</p>
 <p><span class="claim claim-paper">论文</span> 同一个“工具调用失败”可以有两条因果链。wrapper 吞掉错误时，模型从未看到真实 observation，修复 owner 在工具或 Harness；wrapper 已返回错误而模型仍继续声称成功时，修复 owner 在模型策略。论文让独立 reasoning agent 复现这些标签，表现最好的 judge 与人工标签的 Cohen's kappa 达到 <strong>0.76</strong>。这个数字表明 taxonomy 具有一定可复现性；复杂轨迹仍可能有多个共同成因。</p>
 <p><span class="claim claim-paper">论文</span> <a href="#ref-zheng2026">OneDayAgent</a>（浙江大学、蚂蚁集团等，Zheng et al. 2026）把开放请求拆成有界子任务，由 Harness 保留全局意图和 execution memory；所有子任务结束后，verifier 对原始请求、子任务结果与 attachments 做全局核验，再局部修补缺陷。在 AgentIF-OneDay 的 104 个任务上，GLM-5.2 backend 的 overall score 为 <strong>0.821</strong>，同一 Harness 还可运行于三个模型家族的五个 backend。</p>
-<p><span class="claim claim-self">本文归纳</span> 失败定位与局部 repair 共享一条因果链。定位回答“最早未恢复的错误发生在哪条交互边”；repair 回到那条边修 observation、state、policy 或 artifact。只看终局 success，会把模型错误、工具错误、环境错误和 grader 错误压成一个分数，也会诱导系统从头重跑已经做对的部分。</p>
+<p><span class="claim claim-paper">论文</span> <a href="#ref-xiao2026">When Harnesses Lose the Signal</a>（北京师范大学、贝壳找房等，Xiao et al. 2026）从同一个 execution state 分叉，保持 history、model 和 decoding 不变，比较 recovery 与 no-recovery 两条轨迹。论文把 recovery 的结果拆成 <strong>rescue</strong> 与 <strong>harm</strong>：同一个 refresh 既可能救回本会失败的轨迹，也可能破坏本会成功的轨迹。</p>
+<p><span class="claim claim-paper">论文</span> 在 ALFWorld、Qwen3-14B 和固定 ReAct Harness 上，CIR 只用介入前信息决定是否 refresh。held-out evaluation 覆盖 75 个任务、4 种 observation 条件，共 300 episodes；success 从 <strong>70.33%</strong> 升到 <strong>73.33%</strong>，对应 11 次 rescue 与 2 次 harm，clean observation 的 75 条轨迹全部未介入。two-step stale 条件下增益为 9.33 个百分点，对应 9 次 rescue 与 2 次 harm。这个结果只覆盖受控 stale / missing observation 和单次 refresh，不证明所有 retry 或恢复动作都应默认执行。</p>
+<p><span class="claim claim-self">本文归纳</span> 失败定位与恢复决策是相邻但不同的两步。定位回答“最早未恢复的错误发生在哪条交互边、修复 owner 在哪里”；恢复决策回答“从当前状态执行这一项介入，预期 rescue 是否足以覆盖 harm”。只看终局 success，会把模型错误、工具错误、环境错误和 grader 错误压成一个分数；检测到异常就立即重试，又会把恢复本身造成的损害藏起来。</p>
 <h2 id="3-状态权威与动作提交必须分开">3. 状态权威与动作提交必须分开</h2>
 <p><span class="claim claim-paper">论文</span> <a href="#ref-arjmandi2026">The LLM Proposes, the Executive Disposes</a>（独立研究者，Arjmandi 2026）把 LLM 限定为 typed proposal 的提交者。deterministic Executive 持有 belief；模型预先登记 prediction，代码再把它与 observation diff 匹配，只有匹配成立的 claim 才进入状态。长期目标由代码执行的 commitment store 保存，“done” 这段文本本身不构成事件。</p>
 <p><span class="claim claim-paper">论文</span> 这套 instrument 将 binding drift 与 commitment drift 分开。三个种子的消融中，关闭 commitment mechanism 后 goal-abandonment 从 0.00 变为 <strong>1.00</strong>，binding error 仍为 0.00。作者也披露了关键边界：52 个 gated runs 在 ARC-AGI-3 上均未通过任何关卡。这项工作的贡献是让失败可测、让系统能在运行中判定自身无效，尚未证明系统更能完成任务。</p>
@@ -701,14 +703,15 @@ footer.brief-foot a:hover { color: var(--text); }
 <li><strong>Proposal 不直接改权威状态</strong>。模型输出先解析成候选动作或候选事实，外部系统决定 admission 与 commit。</li>
 <li><strong>副作用有准确 receipt</strong>。生成成功、传输成功和远端对象生效分别记账；结果不确定时不自动重发。</li>
 <li><strong>Verifier 与任务目标绑定</strong>。验证同时读取原始约束、实际 artifact 和环境结果，模型总结只作辅助。</li>
+<li><strong>恢复动作有对照</strong>。异常检测与介入价值分开；可以 replay 时从同一状态比较 recovery / no-recovery，不能 replay 时至少记录触发证据、介入时点和 clean-path harm。</li>
 <li><strong>学习产物走版本晋升</strong>。policy checkpoint、Harness patch 和 aggregator rule 都有 frozen evaluation、回归门和 rollback target。</li>
 </ol>
-<p><span class="claim claim-self">本文归纳</span> 这些合同为 Harness 学习提供可归因反馈。状态 owner 稳定后，模型才能知道一次失败来自错误 observation、错误 proposal、错误 commit 还是错误 verifier；成功定义稳定后，runtime policy 与 program delta 的收益才可比较。</p>
+<p><span class="claim claim-self">本文归纳</span> 这些合同为 Harness 学习提供可归因反馈。状态 owner 稳定后，模型才能知道一次失败来自错误 observation、错误 proposal、错误 commit 还是错误 verifier；成功定义稳定后，recovery router、runtime policy 与 program delta 的收益才可比较。</p>
 <h2 id="7-三个仍未闭合的问题">7. 三个仍未闭合的问题</h2>
 <p><span class="claim claim-self">本文归纳</span> 第一，谁验证 verifier。OneDayAgent 依赖交付级 judge，SafeCommit 依赖 plausible-world constructor，EvolveNet 依赖 behavioral gate。每个 gate 都把风险上移了一层。更完整的系统需要为 verifier 保留版本、覆盖范围、失败条件和独立 readback，让它成为可审计的判定组件。</p>
 <p><span class="claim claim-self">本文归纳</span> 第二，Harness policy 能否跨环境迁移。BPE 在 ALFWorld 中有明确语义，企业工作流里的 belief 可能是数据库快照、审批状态、文件树或对话承诺。统一 action protocol 是否能保留这些对象各自的有效性与权限边界，仍需要跨域实验。</p>
 <p><span class="claim claim-self">本文归纳</span> 第三，Harness 演化怎样控制语义漂移。程序 delta 能积累本地经验，也会改变 tool contract、error handling 与状态 schema。aggregate score 容易奖励投机修复。候选修改还需要 contract test、旧 case replay、scope review 和可恢复发布，才能把“会改 Harness”变成可维护能力。</p>
-<p><span class="claim claim-self">本文归纳</span> 可学习 Harness 的核心目标是给模型行动配上清晰的状态、证据和生效边界。模型负责提出更强的行动；运行时控制面记录行动依据、修复 owner 和恢复入口，并把执行结果变成下一次学习的可信反馈。</p>
+<p><span class="claim claim-self">本文归纳</span> 可学习 Harness 的核心目标是给模型行动配上清晰的状态、证据和生效边界。模型负责提出更强的行动；运行时控制面记录行动依据、修复 owner 和恢复入口，也把恢复本身当作需要衡量收益与伤害的干预，再将执行结果变成下一次学习的可信反馈。</p>
 <h2 id="reference">Reference</h2>
 
 <ol class="ref-list">
@@ -718,6 +721,8 @@ footer.brief-foot a:hover { color: var(--text); }
 <li><a id="ref-raj2026"></a> <strong>[Model or Harness? An Interaction-Centric Taxonomy for Localizing Agent Failures]</strong> Harsh Raj, Vipul Gupta, Anas Mahmoud, Razvan-Gabriel Dumitru, Darvin Yi, Aakash Sabharwal, Yunzhong He，Scale AI，2026. <a href="https://arxiv.org/abs/2607.28802">arXiv:2607.28802</a>。用于 interaction edge、fault side 与修复 owner 归因。[arXiv 论文]</li>
 
 <li><a id="ref-zheng2026"></a> <strong>[OneDayAgent: Towards a Long-Horizon Harness for Autonomous Agents]</strong> Jingsheng Zheng, Xinyuan Fang, Jintian Zhang, Zhengke Gui, Huajun Chen, Ningyu Zhang，Zhejiang University、Ant Group、Independent Researcher，2026. <a href="https://arxiv.org/abs/2608.05013">arXiv:2608.05013</a>。用于长程任务拆分、execution memory、交付核验与局部 repair。[arXiv 论文 / ongoing work]</li>
+
+<li><a id="ref-xiao2026"></a> <strong>[When Harnesses Lose the Signal: Causal Evaluation of Recovery in LLM Agents]</strong> Shuyao Xiao, Shengling Wang, Xuan Chen, Ke Chao, Ming Cui, Feifei Qian, Chaoyang Mei, Fanlin Meng, Ziming Yu, Junxi Yin，Beijing Normal University、Ke Holdings，2026. <a href="https://arxiv.org/abs/2610.00372">arXiv:2610.00372</a>。用于 recovery 的 paired counterfactual、rescue / harm 与 CIR 结果边界。[arXiv 论文]</li>
 
 <li><a id="ref-arjmandi2026"></a> <strong>[The LLM Proposes, the Executive Disposes: A Self-Verifying Agent Instrument that Dissociates Commitment Drift from Binding Drift in Long-Horizon Agents]</strong> Mohsen Arjmandi，Independent Researcher，2026. <a href="https://arxiv.org/abs/2608.04066">arXiv:2608.04066</a>。用于 proposal / commitment 分离、deterministic Executive 和漂移测量边界。[arXiv 论文 / 独立研究者单人]</li>
 
