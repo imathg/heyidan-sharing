@@ -6,9 +6,7 @@
 
 `[本文归纳]` 一个漏洞检测 Agent 猜对了 vulnerable / safe，却没有调查相关代码；另一个 Agent 完成了任务，却走了大量无用步骤。如果训练数据只留下最终答案和成功标签，这些轨迹很难与真正可靠的执行区分。要从过程中学习，环境必须额外记录动作改变了什么、结论引用了哪个对象，以及过程质量如何；记录了证据也不等于整条轨迹、每个片段和对应数据策略都已经获得训练资格。
 
-下文对照任务合成、游戏求解、漏洞检测、环境交互和过程评测中的证据设计，说明这些记录怎样进入任务入池、SFT、RL、辅助训练与轨迹筛选。失败恢复轨迹和场景覆盖也在讨论范围内，但不与证据质量混成一个指标。
-
-其中一个基础区别是：SFT 可以使用固定示范，on-policy RL 则需要能由当前策略重新执行的任务环境。两者需要保存的训练对象不同。
+这些过程记录会分别接入任务入池、SFT、RL、辅助目标与训练后筛选。其中 SFT 可以直接使用固定示范，on-policy RL 则需要保存可由当前策略重新执行的任务环境；而失败恢复注入与场景覆盖采样改变的是轨迹覆盖面，不应与证据质量混成一个指标。
 
 > **核心论点：终局奖励只保留整条轨迹的成败。Agent 要从执行过程学习，环境还需为每次动作留下可核验、可寻址、能与具体 turn 绑定的证据。tests、solver value、稳定对象 ID、next observation、process rubric 与 execution log 都是这类证据的不同载体；task、trajectory、segment 与 training-policy effect 则需要分别验收。**
 
@@ -18,7 +16,7 @@
 
 ## 终局成败抹掉了哪些信息
 
-`[本文归纳]` 终局标签从一条长程轨迹中只保留成败，任务有效性、动作贡献和过程可复现性随之消失。任务证据用于区分自洽的任务与存在漏洞的检查器；动作后果证据标出哪些动作推动了状态，哪些动作只消耗步数；过程质量证据区分可复现的调查与偶然成功（lucky pass）。
+`[本文归纳]` 一条长程轨迹若只留终局成败标签，任务本身是否有效、单步动作有无贡献、执行过程能否复现都会随之丢失。任务证据用于区分自洽的任务与存在漏洞的检查器；动作后果证据标出哪些动作真正推动了状态、哪些只是空耗步数；过程质量证据则区分可复现的调查与偶然成功（lucky pass）。
 
 | 只看终局结果时的盲区 | 环境需要保留的对象 | 代表工作 |
 |---|---|---|
@@ -29,15 +27,15 @@
 | `[论文]` 成功结果可能掩盖低质量过程 | 逐 turn 的过程 rubric、audit log、snapshot | ClawTrack |
 | `[tech report]` 总分本身不能沉淀可复用操作经验 | 可执行操作、运行反馈和结构化经验记录 | Frontis-MA1 |
 
-`[论文]` [Graph Is the Verifier](#ref-li2026graph) 中，结果正确的轨迹仍可能缺少真实调查。在跨过程漏洞检测中，只奖励 vulnerable / safe 的最终 verdict，policy 会利用类别先验，减少调查。完整的 reward 同时检查 verdict、CWE 类别和被引用的 CPG node。论文报告，138 个真实漏洞函数中有 **71.7%** 需要函数外证据；同样能查询 CPG、但不核验引用证据的基线仍明显落后。工具可用只说明能否查询；稳定地址才能核验查过什么。
+`[论文]` [Graph Is the Verifier](#ref-li2026graph) 中，结果正确的轨迹仍可能缺少真实调查。在跨函数（interprocedural）漏洞检测中，如果只奖励 vulnerable / safe 的最终判定，policy 会转向利用类别先验作答，减少实际调查。完整的 reward 同时核验最终判定、CWE 类别和被引用的代码属性图（CPG）节点。论文报告，138 个真实漏洞函数中有 **71.7%** 需要函数外证据；同样开放 CPG 查询、但不核验引用节点的基线仍明显落后。开放工具只解决“能不能查”，稳定的对象地址才能核验“到底查过什么”。
 
-`[论文]` [ClawTrack](#ref-wu2026) 同时保留结果分与过程分。它在 8 个领域构造 320 个任务和 25 个以上的确定性 mock services，对 21 个模型运行 **16,000 次以上 trials**。Task Score 衡量最终完成度，Process Score 逐 turn 评估目标对齐、效率、信息利用和结果核验。过程分能剔除结果分看不见的 lucky pass，并将失败定位到具体维度；按过程分筛选轨迹后，不同规模模型的 post-training 都获得提升。
+`[论文]` [ClawTrack](#ref-wu2026) 同时保留结果分与过程分。它在 8 个领域构造了 320 个任务和 25 个以上确定性 mock service，对 21 个模型运行了 **16,000 多次 trial**。Task Score 衡量最终完成度，Process Score 逐 turn 评估目标对齐、效率、信息利用和结果核验。过程分能剔除结果分看不见的 lucky pass，并将失败定位到具体维度；按过程分筛选轨迹后，不同规模模型的 post-training 均取得提升。
 
 <a id="任务先形成可执行闭包"></a>
 
 ## 训练任务需要环境、动作、状态与验收规则
 
-`[tech report]` [SearchArt](#ref-mei2026) 将任务生成与核验置于同一条数据管线中。系统从网页文档构造问答、证据图和搜索轨迹，再联合检查 QA 一致性、轨迹质量与证据相关性。通过验证的轨迹才能用于 SFT 和 RL。SearchArt-27B 在报告中取得 BrowseComp-ZH 74.39、BrowseComp 70.06、DeepResearch-Bench 52.55。这些数字来自 Huawei Cloud 报告。对应的入池规则是：任务、轨迹和证据共同闭合，样本才能进入训练。
+`[tech report]` [SearchArt](#ref-mei2026) 将任务生成与核验置于同一条数据管线中。系统从网页文档构造问答、证据图和搜索轨迹，再联合检查 QA 一致性、轨迹质量与证据相关性。通过验证的轨迹才能用于 SFT 和 RL。据 Huawei Cloud 技术报告披露，SearchArt-27B 在 BrowseComp-ZH、BrowseComp 和 DeepResearch-Bench 上分别取得 74.39、70.06 和 52.55。对应的入池规则是：任务、轨迹和证据共同闭合，样本才能进入训练。
 
 `[tech report]` [Frontis-MA1](#ref-yang2026) 将这种闭合关系扩展到机器学习工程。OpenMLE-Gym 提供可验证任务环境和 execution feedback，OpenMLE-ERL 训练 Draft、Improve、Debug、Crossover 四种程序演化操作，OpenMLE-Evo 在推理期组合相同操作做长程搜索。训练和推理共享操作语义，经验因而可表述为“某种操作在某类状态下造成什么结果”，并在搜索时复用。报告在单张 RTX 4090、每题 12 小时预算的 MLE-Bench Lite 上，将 35B base model 的 Medal Average 从 39.39% 提到 60.61%，加入 OpenMLE-Evo-Max 后达到 71.21%。
 
@@ -51,7 +49,7 @@
 
 `[论文]` [TAPO](#ref-li2026tapo) 直接复用环境产生的 transition。标准 online RL rollout 已记录动作后的 next observation，TAPO 在 policy optimization 与 next-observation prediction 之间交替训练，共享同一 backbone。它不新增专家数据、环境采样或推理时开销，在 WebShop、ALFWorld、不同模型规模和不同 policy optimization 算法上均报告了相对纯 policy optimization 的提升。与精确 solver 的信号相比，这类证据只记录动作后果，不直接判断后果与目标的距离。
 
-`[论文]` [Graph Is the Verifier](#ref-li2026graph) 以稳定的证据地址连接工具调用与核验。CPG node ID 同时出现在工具返回和 reward 核验中，agent 的调查轨迹可以追溯至具体 caller、callee 或 dataflow 节点。整数集合比较避开了重命名、格式调整对文本匹配的干扰。这种设计依赖环境中稳定、可寻址的对象；缺少这层结构时，系统仍需依赖更易受文本表面变化影响的匹配，或带噪声的 LLM judge。
+`[论文]` [Graph Is the Verifier](#ref-li2026graph) 以稳定的证据地址连接工具调用与核验。CPG node ID 同时出现在工具返回和 reward 核验中，agent 的调查轨迹可以追溯至具体 caller、callee 或 dataflow 节点。整数集合比较避开了重命名、格式调整对文本匹配的干扰。这种设计依赖环境中稳定、可寻址的对象；缺少这层结构时，系统只能退回易受文本表面变化干扰的字符串匹配，或改用带评分噪声的 LLM judge。
 
 `[论文]` [ClawTrack](#ref-wu2026) 使用过程 rubric 与环境审计。逐 turn rubric 记录软质量，audit log 与 snapshot 记录可由确定性规则核验的结果和安全状态。前者评估过程是否合格，后者记录环境中实际发生了什么。Process Grader 使用 LLM，因而带有模型评分噪声；环境审计则只覆盖 schema 已经记录的对象。两种证据覆盖的范围不同，不能相互替代。
 
@@ -66,7 +64,7 @@
 
 ## 证据进入训练的五个位置
 
-`[本文归纳]` 轨迹证据可在五个位置进入从数据生成到训练后筛选的链路。证据越早进入，越能阻止有问题的任务进入数据池；越晚进入，越接近 policy 的真实行为，但修复成本也更高。
+`[本文归纳]` 从数据生成到训练后筛选，轨迹证据可以在五个环节介入。介入越早，越能把有缺陷的任务挡在数据池外；介入越晚，越贴近 policy 的真实行为，但返工与修复成本也越高。
 
 | 位置 | 证据做什么 | 代表工作 |
 |---|---|---|
@@ -78,7 +76,7 @@
 
 `[论文]` [Graph Is the Verifier](#ref-li2026graph) 中，policy 从不调用工具时，group-relative RL 就没有“调查得好”和“调查得差”的 rollout 可以比较。论文先用 teacher investigation 做 SFT warm start，再用带证据 grounding 的 GRPO。环境证据因此还承担启动探索的职责：先让可核验行为进入 policy 的支持集，RL 才能优化它。
 
-`[本文归纳]` 失败样本也应按证据位置分流。task admission 失败适合修任务或拒绝入池；动作后果证据为负可以直接进入 credit；过程分低但 outcome 成功的轨迹适合保留作诊断，通常不宜直接当优质示范；执行环境异常则应隔离为基础设施失败，避免给 policy 错误惩罚。统一写成一个 success / failure 标量，会将四类处置压缩为一种处置方式。
+`[本文归纳]` 失败样本也应按证据位置分流。task admission 失败适合修任务或拒绝入池；动作后果证据为负可以直接进入 credit；过程分低但 outcome 成功的轨迹适合保留作诊断，通常不宜直接当优质示范；执行环境异常则应隔离为基础设施失败，避免给 policy 错误惩罚。如果把所有结果压成单一的 success / failure 标量，这四类原本不同的处置就会混为一谈。
 
 ## 一次 pass 不能下放为整条数据链的资格
 
@@ -95,7 +93,7 @@
 
 `[论文]` [SWE-Prime](#ref-zheng2026sweprime) 继续把成功轨迹拆到 semantic segment。它先按过程质量、结果质量和代表性筛 trajectory，再选择对任务有贡献、可学习且风险可控的片段参与 loss；未选片段仍留在序列里提供上下文。论文报告，在其软件工程 SFT 设置中，选出的 10% 轨迹子集相对全量 resolved 数据，在 SWE-Bench Pro 与 Verified 上分别取得最高 12.2% 与 24.2% 的相对提升。这些比例和增益绑定该论文的数据、模型与筛选器，不是通用配方。
 
-`[论文]` [DataFlex-RL](#ref-liang2026dataflex) 给最后一层提供反证。论文在统一 GRPO recipe 下比较 13 种配置、12 个 matched seed；uniform GRPO 相对 base 的 domain-balanced average accuracy 提升 7.76 个百分点，但八种 selection / reweighting 方法相对 uniform 的 paired 95% confidence interval 都没有排除 0，adaptive mixture 也未胜过 equal mixture。把汇总从 12 个均衡 benchmark 改成偏数学的 6 个后，方法排序相关系数为 -0.33。这个结果只覆盖数学、逻辑和科学 RLVR，不能推出长程 Agent 一律应该 uniform；它说明“策略改变了采样”与“策略产生稳定收益”必须分开验收。
+`[论文]` [DataFlex-RL](#ref-liang2026dataflex) 给最后一层提供反证。论文在统一 GRPO recipe 下比较 13 种配置、12 个 matched seed；uniform GRPO 相对 base 的 domain-balanced average accuracy 提升 7.76 个百分点，但八种 selection / reweighting 方法相对 uniform 的 paired 95% confidence interval 都没有排除 0，adaptive mixture 也未胜过 equal mixture。把评测汇总口径从 12 个均衡 benchmark 换成偏数学的 6 个 benchmark 后，两次排名之间的相关系数变为 -0.33。这个结果只覆盖数学、逻辑和科学 RLVR，不能推出长程 Agent 一律应该采用 uniform 采样；但它说明“策略改变了采样过程”与“策略带来稳定收益”必须分开验收。
 
 `[本文归纳]` 四层资格是一组验收问题，不是一套固定筛选算法。安全、授权、分布覆盖等场景还会增加新的 gate。关键是不让上游的 pass 沿链路自动升级：可执行任务可以继续采样，失败场景可以重采样，成功轨迹可以局部屏蔽 loss，复杂数据策略则要用重复实验和稳定汇总单独证明价值。
 
@@ -121,9 +119,9 @@
 
 `[论文]` [SkillSynth](#ref-fan2026skillsynth) 将高层执行轨迹表示为 scenario 与 skill 的交替序列，再从 skill graph 采样 workflow path，以控制训练任务覆盖哪些场景与技能组合。路径采样决定 agent 经历哪些场景、使用哪些技能；五个轨迹证据维度则描述这些经历留下什么证据，以及证据怎样进入训练。
 
-`[本文归纳]` 五个维度覆盖轨迹证据的载体、绑定、核验、训练位置和失败处理。完整的 Agent 数据分类还需描述任务来源、环境可重置性、scenario / skill path coverage 等采样轴。
+`[本文归纳]` 这张表只刻画轨迹产生后的证据链；完整的 Agent 数据设计还需另行说明任务来源、环境可重置性以及 scenario / skill 路径覆盖度等采样维度。
 
-`[本文归纳]` 五个维度依照信息产生的顺序衔接：证据载体及其动作绑定是起点，核验者及其噪声决定可信度，进入 admission、SFT、RL 或 filtering 的位置决定证据如何改变训练，失败类型则对应修复、拒绝、负向学习或诊断保留。缺少证据载体与动作绑定时，训练系统只能在轨迹末尾得到一个分数，后续优化无法还原执行过程。
+`[本文归纳]` 表中五项按信息产生的先后顺序衔接：证据载体与附着粒度是起点，核验者及其噪声决定信号可信度，进入 admission、SFT、RL 或 filtering 的位置决定证据如何转化为数据或梯度，失败类型则对应修复、拒绝、负向学习或诊断保留。缺少前两项，训练系统只能在轨迹末尾拿到一个总分，后续优化无法还原执行过程。
 
 ## Reference
 

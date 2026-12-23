@@ -304,6 +304,15 @@ h1.brief-title {
 }
 
 /* ---------- Tables ---------- */
+.body .table-wrap {
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  margin: 16px 0 20px;
+  max-width: 100%;
+}
+.body .table-wrap table {
+  margin: 0;
+}
 .body table {
   width: 100%;
   border-collapse: collapse;
@@ -431,6 +440,8 @@ footer.brief-foot a:hover { color: var(--text); }
   .body h2 { font-size: 18px; padding-left: 0; }
   .body h2::before { display: none; }
   .body table { font-size: 12.5px; }
+  .body th, .body td { padding: 7px 9px; }
+  .body td code, .body th code { white-space: normal; word-break: break-word; }
 }
 </style>
 </head>
@@ -487,15 +498,15 @@ footer.brief-foot a:hover { color: var(--text); }
   <article class="body" id="brief-body">
 <!-- domain: claude-code-ecosystem -->
 <!-- edition_date: 2026-08-09 -->
-<p><span class="claim claim-self">本文归纳</span> 让 Agent 从运行经验中改进，有两种不同的做法：训练模型更好地使用已有的状态读写接口，或者修改 Harness 中负责核验、修复和上下文组装的代码。前者改变既有动作的选择，后者会改变整个执行系统的行为。本文比较这两类学习对象，并说明它们分别需要什么反馈和验证；其中，检测到失败与决定是否恢复是两个不同的判断。</p>
-<p>这里的 <strong>Harness</strong> 指模型外负责状态、工具执行与结果核验的程序。例如，模型声称任务完成后，Harness 检查实际产物；工具返回新状态后，Harness 决定怎样保存它、怎样处理旧记录。下文把这些职责称为“运行时控制面”。固定工作流、可训练策略和候选代码修改都可以作用于这一层，并不对应安全能力由弱到强的必然次序。</p>
+<p><span class="claim claim-self">本文归纳</span> 让 Agent 从运行经验中改进，有两种不同的做法：训练模型更好地使用已有的状态读写接口，或者修改 Harness 中负责核验、修复和上下文组装的代码。前者改变模型对既有动作的选择，后者会改变整个执行系统的行为，两者需要不同的反馈与验证；此外，运行中检测到失败与决定是否介入恢复，也是两个不同的判断。</p>
+<p>这里的 <strong>Harness</strong> 指模型外负责状态、工具执行与结果核验的程序。例如，模型声称任务完成后，Harness 检查实际产物；工具返回新状态后，Harness 决定怎样保存它、怎样处理旧记录。下文把这些职责称为“运行时控制面”。固定工作流、可训练策略和候选代码修改都可以作用于这一层，三者在安全能力上并没有由弱到强的必然次序。</p>
 <blockquote>
 <p>正文每条 claim 都带 <code>[论文]</code> / <code>[tech report]</code> / <code>[个人实验]</code> / <code>[本文归纳]</code> 四档 tag 之一。tag 体系见 <a href="../../meta/#claim-tags">本站约定</a>。</p>
 </blockquote>
 <p><a id="1-从“怎么跑”到“什么算真的发生了”"></a></p>
 <h2 id="1-区分模型提案-实际执行与结果确认">1. 区分模型提案、实际执行与结果确认</h2>
 <p><span class="claim claim-personal">个人实验</span> <a href="#ref-weng2026">Harness Engineering for Self-Improvement</a>（Lilian Weng 个人博客，Weng 2026）把 Harness 的范围扩展到 prompt 之外：它组织规划、工具与动作、上下文、持久化工件、评测、权限和状态。文章将优化对象依次列为 <code>prompt → structured context → workflow → harness code → optimizer code</code>。优化对象越往后，越接近模型外的完整执行程序。</p>
-<p><span class="claim claim-self">本文归纳</span> 这条演进可以画成一条状态机。输入先成为 observation，Harness 选出当前有效状态，模型基于它生成 proposal；控制面随后核验或补充证据，再决定 commit、fallback 或转交人工处理。执行结束后先生成 receipt，receipt 经过校验后才能更新状态。</p>
+<p><span class="claim claim-self">本文归纳</span> 落到单次运行上，这套执行过程可以表示成一条状态机。输入先记为 observation，Harness 选出当前有效状态，模型据此生成 proposal；控制面随后核验或补充证据，再决定 commit、fallback 或转交人工处理。执行结束后先生成 receipt，经校验通过才能更新状态。</p>
 <table>
 <thead>
 <tr>
@@ -516,7 +527,7 @@ footer.brief-foot a:hover { color: var(--text); }
 <td>State</td>
 <td>observation 与历史记录</td>
 <td>选择当前有效版本，标出未决冲突</td>
-<td>历史语法正确但已失效</td>
+<td>旧记录语法合法但已失效</td>
 </tr>
 <tr>
 <td>Propose</td>
@@ -639,21 +650,21 @@ footer.brief-foot a:hover { color: var(--text); }
 <p><span class="claim claim-paper">论文</span> 同一个“工具调用失败”可以有两条因果链。wrapper 吞掉错误时，模型从未看到真实 observation，修复 owner 在工具或 Harness；wrapper 已返回错误而模型仍继续声称成功时，修复 owner 在模型策略。论文让独立 reasoning agent 复现这些标签，表现最好的 judge 与人工标签的 Cohen's kappa 达到 <strong>0.76</strong>。这个数字表明 taxonomy 具有一定可复现性；复杂轨迹仍可能有多个共同成因。</p>
 <p><span class="claim claim-paper">论文</span> <a href="#ref-zheng2026">OneDayAgent</a>（浙江大学、蚂蚁集团等，Zheng et al. 2026）把开放请求拆成有界子任务，由 Harness 保留全局意图和 execution memory；所有子任务结束后，verifier 对原始请求、子任务结果与 attachments 做全局核验，再局部修补缺陷。在 AgentIF-OneDay 的 104 个任务上，GLM-5.2 backend 的 overall score 为 <strong>0.821</strong>，同一 Harness 还可运行于三个模型家族的五个 backend。</p>
 <p><span class="claim claim-paper">论文</span> <a href="#ref-xiao2026">When Harnesses Lose the Signal</a>（北京师范大学、贝壳找房等，Xiao et al. 2026）从同一个 execution state 分叉，保持 history、model 和 decoding 不变，比较 recovery 与 no-recovery 两条轨迹。论文把 recovery 的结果拆成 <strong>rescue</strong> 与 <strong>harm</strong>：同一个 refresh 既可能救回本会失败的轨迹，也可能破坏本会成功的轨迹。</p>
-<p><span class="claim claim-paper">论文</span> 在 ALFWorld、Qwen3-14B 和固定 ReAct Harness 上，CIR 只用介入前信息决定是否 refresh。held-out evaluation 覆盖 75 个任务、4 种 observation 条件，共 300 episodes；success 从 <strong>70.33%</strong> 升到 <strong>73.33%</strong>，对应 11 次 rescue 与 2 次 harm，clean observation 的 75 条轨迹全部未介入。two-step stale 条件下增益为 9.33 个百分点，对应 9 次 rescue 与 2 次 harm。这个结果只覆盖受控 stale / missing observation 和单次 refresh，不证明所有 retry 或恢复动作都应默认执行。</p>
+<p><span class="claim claim-paper">论文</span> 在 ALFWorld、Qwen3-14B 和固定 ReAct Harness 上，论文提出的因果干预路由器（Causal Intervention Router，CIR）只用介入前信息决定是否触发 refresh。held-out evaluation 覆盖 75 个任务、4 种 observation 条件，共 300 episodes；成功率从 <strong>70.33%</strong> 升到 <strong>73.33%</strong>，对应 11 次 rescue 与 2 次 harm，clean observation 的 75 条轨迹全部未介入。two-step stale 条件下增益为 9.33 个百分点，对应 9 次 rescue 与 2 次 harm。这个结果只覆盖受控 stale / missing observation 下的单次 refresh，既不支持把恢复动作设为无条件默认步骤，也不能直接外推为其他 retry 机制或开放工作流中的通用收益。</p>
 <p><span class="claim claim-self">本文归纳</span> 失败定位与恢复决策是相邻但不同的两步。定位回答“最早未恢复的错误发生在哪条交互边、修复 owner 在哪里”；恢复决策回答“从当前状态执行这一项介入，预期 rescue 是否足以覆盖 harm”。只看终局 success，会把模型错误、工具错误、环境错误和 grader 错误压成一个分数；检测到异常就立即重试，又会把恢复本身造成的损害藏起来。</p>
 <h2 id="3-状态权威与动作提交必须分开">3. 状态权威与动作提交必须分开</h2>
-<p><span class="claim claim-paper">论文</span> <a href="#ref-arjmandi2026">The LLM Proposes, the Executive Disposes</a>（独立研究者，Arjmandi 2026）把 LLM 限定为 typed proposal 的提交者。deterministic Executive 持有 belief；模型预先登记 prediction，代码再把它与 observation diff 匹配，只有匹配成立的 claim 才进入状态。长期目标由代码执行的 commitment store 保存，“done” 这段文本本身不构成事件。</p>
-<p><span class="claim claim-paper">论文</span> 这套 instrument 将 binding drift 与 commitment drift 分开。三个种子的消融中，关闭 commitment mechanism 后 goal-abandonment 从 0.00 变为 <strong>1.00</strong>，binding error 仍为 0.00。作者也披露了关键边界：52 个 gated runs 在 ARC-AGI-3 上均未通过任何关卡。这项工作的贡献是让失败可测、让系统能在运行中判定自身无效，尚未证明系统更能完成任务。</p>
-<p><span class="claim claim-paper">论文</span> <a href="#ref-akewar2026">SafeCommit</a>（Florida International University，Akewar et al. 2026）处理更接近副作用释放的一层。它从 memory、observation、tool output、provenance 和 policy constraint 构造多个 plausible worlds。一个动作只有在所有保留 world 中都安全时才获得 certificate；证据不足时，控制器选择低副作用 probe、fallback 或转交人工处理。</p>
-<p><span class="claim claim-self">本文归纳</span> 权限与证据因此形成两道门。权限回答主体是否有权删除文件、发消息或修改远端对象；证据回答当前路径、收件人、对象版本和用户意图是否仍然有效。检索到的 memory 可能已过期，access control 仍会放行；SafeCommit 的 proof-of-concept 为这道缺口增加了 <code>commit / probe / fallback</code> 接口。</p>
+<p><span class="claim claim-paper">论文</span> <a href="#ref-arjmandi2026">The LLM Proposes, the Executive Disposes</a>（独立研究者，Arjmandi 2026）把 LLM 限定为 typed proposal 的提交者。确定性 Executive 持有当前状态（belief）；模型预先登记 prediction，代码再将它与 observation diff 比对，只有比对成立的声明才写入状态。长期目标保存在由代码强制校验的 commitment store 中，模型输出 “done” 这段文本本身不构成完成事件。</p>
+<p><span class="claim claim-paper">论文</span> 这套实验装置把参数绑定漂移（binding drift）与目标承诺漂移（commitment drift）拆开测量。三个种子的消融实验中，关闭 commitment 机制后，目标放弃率（goal-abandonment）从 0.00 升至 <strong>1.00</strong>，而 binding error 仍保持 0.00。作者也披露了关键边界：52 次通过有效性门控的运行（gated runs）在 ARC-AGI-3 上均未通过任何关卡。这项工作的贡献是让失败可拆解测量、让系统能在内部校验越界时将当次运行判为无效，尚未证明系统更能完成任务。</p>
+<p><span class="claim claim-paper">论文</span> <a href="#ref-akewar2026">SafeCommit</a>（Florida International University，Akewar et al. 2026）聚焦在外部副作用释放前的放行环节。它根据 memory、observation、tool output、provenance 和策略约束构造多个候选世界（plausible worlds）。一个动作只有在所有未被排除的候选世界中都安全时，才能拿到放行凭证（certificate）；证据不足时，控制器改走低副作用的 probe、fallback 或转交人工处理。</p>
+<p><span class="claim claim-self">本文归纳</span> 权限与证据因此形成两道门。权限回答主体是否有权删除文件、发消息或修改远端对象；证据回答当前路径、收件人、对象版本和用户意图是否仍然有效。即便检索到的 memory 已经过期，单纯的权限检查（access control）仍会放行；SafeCommit 的原型实验为这道缺口补上了 <code>commit / probe / fallback</code> 接口。</p>
 <p><span class="claim claim-paper">论文</span> <a href="#ref-wu2026">When History Lies</a>（腾讯微信团队，Wu et al. 2026）说明完整历史只记录发生过什么，当前状态需要单独判定。ContextPollute-Bench 保持最新请求、工具定义和 gold next action 不变，只向历史注入旧实体、旧参数或失败调用。Qwen3-1.7B 原本正确的决策中，有 <strong>32.1%</strong> 因污染而翻转。旧记录仍然语法合法、语义合理，问题在于它已经失去控制下一动作的资格。</p>
-<p><span class="claim claim-paper">论文</span> 该工作在 Oracle State 条件下，让 teacher 对只看 polluted history 的 student 进行 on-policy distillation，Balanced Tool-Use Accuracy 达到 <strong>87.0%</strong>，高于 Gold-SFT 的 66.3%。训练目标由此多出一个维度：模型既要学会调用工具，也要学会判断哪份状态在当前回合有权约束调用。</p>
+<p><span class="claim claim-paper">论文</span> 该工作让持有 Oracle State 的 teacher 对只看污染历史的 student 做 on-policy distillation，将 Balanced Tool-Use Accuracy 提升到 <strong>87.0%</strong>，高于 Gold-SFT 的 66.3%。训练目标由此多出一层要求：模型既要学会调用工具，也要学会判断哪份状态在当前回合有权约束调用。</p>
 <h2 id="4-可学习的对象分成状态策略与-harness-程序">4. 可学习的对象分成状态策略与 Harness 程序</h2>
-<p><span class="claim claim-paper">论文</span> <a href="#ref-ning2026">EvoHarness-RL</a>（UIUC、Meta AI，Ning et al. 2026）把 Belief、Progress、Experience 三类外部状态合成 BPE 接口。SFT 先教模型 Harness action space，cost-aware GRPO 再优化何时 read、update 和 consolidate。在 Qwen3-8B、ALFWorld 设置中，论文报告 seen success <strong>96.9%</strong>、unseen success <strong>86.6%</strong>。</p>
-<p><span class="claim claim-paper">论文</span> 这个实验的关键增量在于把外部状态使用转化为带成本的 policy action，并通过 memory store 的读写实现。训练后，模型把反复出现的 Harness 使用方式吸收到 policy 中，外部访问从固定、频繁的 scaffold 变为选择性调用。结论仍绑定 ALFWorld；真实工作流还包含权限、不可逆副作用和开放工具错误。</p>
-<p><span class="claim claim-paper">论文</span> <a href="#ref-nie2026">EvolveNet</a>（香港浸会大学、中国科学技术大学、香港科技大学，Nie et al. 2026）进一步把 Harness 程序本身设为学习对象：各数据本地部署从同一个 shared Harness 出发演化代码，随后只上传 scope-typed program delta 与行为证据。服务端组合候选修改，并在行为门通过后晋升下一版 Harness。</p>
-<p><span class="claim claim-paper">论文</span> 程序演化需要语义合并，参数平均并不适用。两个本地有效的修改可能同时编辑同一控制路径，也可能分别加强和移除同一 verifier。EvolveNet 因此把共同 base、适用范围、行为变化和 adoption gate 一起交给 aggregator。论文在五类设置上报告改进，但每种 aggregation rule 只有一个 seed，且 data locality 本身不提供隐私保证。</p>
-<p><span class="claim claim-self">本文归纳</span> 这两类学习对象需要分开。runtime policy 学的是既有接口上的选择，例如何时读取状态、何时 probe、何时 consolidate；Harness evolution 学的是接口背后的程序，例如 verifier、repair rule 和 context builder。已上线策略可以逐步选择既有动作；重新训练得到的 policy checkpoint 仍需评测后上线。程序演化改变执行语义，也应以候选版本接受回归验证，再受控晋升。</p>
+<p><span class="claim claim-paper">论文</span> <a href="#ref-ning2026">EvoHarness-RL</a>（UIUC、Meta AI，Ning et al. 2026）把 Belief、Progress、Experience 三类外部状态合成 BPE 接口。SFT 先教模型掌握 Harness 的动作空间，cost-aware GRPO 再优化何时执行 read、update 和 consolidate。在 Qwen3-8B、ALFWorld 设置中，论文报告 seen success <strong>96.9%</strong>、unseen success <strong>86.6%</strong>。</p>
+<p><span class="claim claim-paper">论文</span> 这个实验的关键增量，是把外部状态的读写变成带成本的策略动作（policy action）。训练后，模型将高频有效的使用模式内化到策略中，外部状态访问从固定、频繁的脚手架调用转为按需触发。结论仍绑定 ALFWorld；真实工作流还包含权限、不可逆副作用和开放工具错误。</p>
+<p><span class="claim claim-paper">论文</span> <a href="#ref-nie2026">EvolveNet</a>（香港浸会大学、中国科学技术大学、香港科技大学，Nie et al. 2026）进一步把 Harness 程序本身设为学习对象：各个数据不出本地的部署节点从同一个 shared Harness 出发各自演化代码，随后只上传带适用范围标注的程序增量（scope-typed program delta）与行为证据。服务端组合候选修改，通过行为门控后再晋升为下一版 Harness。</p>
+<p><span class="claim claim-paper">论文</span> 程序演化不能像模型权重那样做参数平均，而必须按语义合并代码。两个在本地有效的修改可能同时编辑同一条控制路径，也可能一个加强、一个移除了同一个 verifier。EvolveNet 因此把共同 base、适用范围、行为变化和 adoption gate 一起交给 aggregator。论文在五类设置上报告改进，但每种 aggregation rule 只有一个 seed，且 data locality 本身不提供隐私保证。</p>
+<p><span class="claim claim-self">本文归纳</span> 这两类学习对象需要分开。runtime policy 学的是既有接口上的选择，例如何时读取状态、何时 probe、何时 consolidate；Harness evolution 学的是接口背后的程序，例如 verifier、repair rule 和 context builder。策略上线后可在每个步骤动态选择既有动作，但重训产出的新 policy checkpoint 仍需评测后才能替换上线；程序演化会改变执行语义，更应作为候选版本通过回归验证，再受控晋升。</p>
 <p><a id="5-五个旋钮描述了同一片设计空间"></a></p>
 <h2 id="5-对照状态-提交-核验-修复与学习对象">5. 对照状态、提交、核验、修复与学习对象</h2>
 <p><span class="claim claim-self">本文归纳</span> 下表比较两类学习实际改变的对象。固定程序同样可以保留版本、先核验再提交，也可以做局部修复；是否学习与检查强度是两个不同选择。</p>
@@ -693,7 +704,7 @@ footer.brief-foot a:hover { color: var(--text); }
 </tr>
 </tbody>
 </table>
-<p><span class="claim claim-self">本文归纳</span> 学习对象与状态权威要分开。把更多历史塞进 prompt 会增加可见信息量；能否作为 current 状态仍由外部版本、来源和有效性合同决定。policy 可以优化选择，权威状态则由经过 admission 的 observation 形成。</p>
+<p><span class="claim claim-self">本文归纳</span> 学习对象与状态权威要分开。把更多历史塞进 prompt 只会增加模型可见的信息量；一条记录能否算作 current 状态，仍由外部的版本、来源和有效性合同决定。policy 可以优化读写选择，但权威状态只能由通过准入（admission）的 observation 形成。</p>
 <p><span class="claim claim-self">本文归纳</span> “提交语义”决定系统风险。低副作用的搜索可以允许模型直接调用，再以超时和重试策略处理；删除、发送、支付、发布等动作需要更强的 proposal、readback、certificate 或人工 gate。同一个 Agent 可以按工具风险采用分级提交语义。</p>
 <h2 id="6-先冻结运行合同-再训练-harness">6. 先冻结运行合同，再训练 Harness</h2>
 <p><span class="claim claim-personal">个人实验</span> <a href="#ref-wuzy2026">从 Spec 驱动转向环境与验证驱动</a>（吴佐衍个人技术文章，Wu 2026）把企业内部的构建、部署、测试、数据、日志、监控和发布链路视为 Agent 可调用环境。文章主张让 workflow 回到调度、权限、状态保存、审计和高风险检查，并把 spec 分成长期约束与可随反馈调整的实现假设。</p>
@@ -710,7 +721,7 @@ footer.brief-foot a:hover { color: var(--text); }
 <h2 id="7-三个仍未闭合的问题">7. 三个仍未闭合的问题</h2>
 <p><span class="claim claim-self">本文归纳</span> 第一，谁验证 verifier。OneDayAgent 依赖交付级 judge，SafeCommit 依赖 plausible-world constructor，EvolveNet 依赖 behavioral gate。每个 gate 都把风险上移了一层。更完整的系统需要为 verifier 保留版本、覆盖范围、失败条件和独立 readback，让它成为可审计的判定组件。</p>
 <p><span class="claim claim-self">本文归纳</span> 第二，Harness policy 能否跨环境迁移。BPE 在 ALFWorld 中有明确语义，企业工作流里的 belief 可能是数据库快照、审批状态、文件树或对话承诺。统一 action protocol 是否能保留这些对象各自的有效性与权限边界，仍需要跨域实验。</p>
-<p><span class="claim claim-self">本文归纳</span> 第三，Harness 演化怎样控制语义漂移。程序 delta 能积累本地经验，也会改变 tool contract、error handling 与状态 schema。aggregate score 容易奖励投机修复。候选修改还需要 contract test、旧 case replay、scope review 和可恢复发布，才能把“会改 Harness”变成可维护能力。</p>
+<p><span class="claim claim-self">本文归纳</span> 第三，Harness 演化怎样控制语义漂移。程序 delta 能积累本地经验，也会改变 tool contract、error handling 与状态 schema。仅看汇总分数（aggregate score）容易奖励投机修复。候选修改还需要 contract test、旧 case replay、scope review 和可恢复发布，才能把“会改 Harness”变成可维护能力。</p>
 <p><span class="claim claim-self">本文归纳</span> 可学习 Harness 的核心目标是给模型行动配上清晰的状态、证据和生效边界。模型负责提出更强的行动；运行时控制面记录行动依据、修复 owner 和恢复入口，也把恢复本身当作需要衡量收益与伤害的干预，再将执行结果变成下一次学习的可信反馈。</p>
 <h2 id="reference">Reference</h2>
 
@@ -754,6 +765,15 @@ footer.brief-foot a:hover { color: var(--text); }
 (function () {
   // Build TOC from H2 inside .body
   var body = document.getElementById('brief-body');
+  if (body) {
+    body.querySelectorAll('table').forEach(function (tbl) {
+      if (tbl.parentElement && tbl.parentElement.classList.contains('table-wrap')) return;
+      var wrap = document.createElement('div');
+      wrap.className = 'table-wrap';
+      tbl.parentNode.insertBefore(wrap, tbl);
+      wrap.appendChild(tbl);
+    });
+  }
   var tocList = document.getElementById('toc-list');
   if (!body || !tocList) return;
   var headings = body.querySelectorAll('h2');

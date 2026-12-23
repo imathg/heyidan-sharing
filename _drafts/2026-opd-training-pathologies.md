@@ -5,11 +5,11 @@
 <!-- revised_date: 2026-11-08 -->
 <!-- revision_note: 补入 conversion/broadcast、coupled rollout 与算力对照，把 loss 下降拆成参数响应、rollout 反馈和总成本三层验收。 -->
 
-`[本文归纳]` OPD（on-policy distillation）的 loss 来自 teacher 和 student 的 token 分布差。这个差并不天然等于“student 缺少的能力”，下降也不等于训练闭环在变好：teacher signal 要先转成有效参数更新，再经由新的预测改变下一批 rollout。训练前还要判断 rollout 是否值得随 current student 持续刷新；它会让轨迹更贴近 student，也可能让低匹配 pair 更偏离 teacher。进入 OPD 后，student state、teacher 差分和反馈传播都可能失效；即使 loss 尚高，可学习信号也可能已经衰减。
+`[本文归纳]` OPD（on-policy distillation）的损失来自 teacher 与 student 的逐 token 分布差。这个分布差并不天然等于“student 缺少的能力”，loss 下降也不等于训练闭环在变好：teacher 监督要先转化为有效的参数更新，再经由更新后的预测改变下一批 rollout。训练开始前还要先判断 rollout 是否值得随当前 student 持续刷新——持续刷新能让轨迹紧贴 student，但也可能让初始匹配度较低的师生组合越采越偏离 teacher。进入训练后，student 状态覆盖、teacher 差分信号和跨轮反馈传播都可能失灵；即便剩余 loss 仍然很高，可学习信号也可能已经提前衰减。
 
-> `[本文归纳]` 判断 OPD 信号要依次问五件事：这批 rollout 是否同时靠近 student 与 teacher；teacher 在当前 student state 上还能不能可靠判别；差分有没有转成有效参数更新；更新有没有把下一批 rollout 推向更好的 state；teacher 相对 student 的差分，是能力差还是自身行为变化。KL 下降无法替代这些诊断。
+> `[本文归纳]` 排查 OPD 训练信号，要依次确认五件事：这批 rollout 是否同时贴近 student 与 teacher；teacher 在当前 student 状态上能否给出可靠判别；分布差有没有转成有效的参数更新；参数更新有没有把下一批 rollout 推向更好的状态；teacher 相对 student 的分布差，反映的是能力差距还是 teacher 自身的行为变化。单看 KL 下降无法替代这些诊断。
 
-下文仍用“稳定域”概括 teacher 能可靠判别的 student 状态，但把它收窄为进入 OPD 后的一层诊断，而不是所有病理的统一解释。它只是本文组织材料的比喻，不是已有统一指标或证明的数学区域。[OPD 机制篇](../on-policy-distillation/) 讨论 rollout source、高概率 token 交集和伪收敛；本文继续对照采样选择、状态离域、信号衰减、teacher 偏差与实验控制。
+下文用“稳定域”（目前尚无统一数学指标）代指 teacher 能可靠判别的 student 状态范围——它只覆盖进入 OPD 后的状态诊断，不能解释全部训练失效。基础的采样来源、高概率 token 交集与伪收敛见姊妹篇 [OPD 机制篇](../on-policy-distillation/)。
 
 > 正文每条 claim 都带 `[论文]` / `[tech report]` / `[个人实验]` / `[本文归纳]` 四档 tag 之一。tag 体系见 [本站约定](../../meta/#claim-tags)。
 
@@ -54,19 +54,19 @@
 
 ## 先决定 rollout 是否要持续刷新
 
-`[论文]` [Semi-OPD](#ref-semiopd2026) 把 rollout 固定为 initial student 在训练前生成的一次缓存，优化时仍用 current student 重算 log-prob 与 per-token advantage。论文在 17 个 teacher–student pair 上比较它与标准 OPD：Semi-OPD 有 **14 个** pair 更好，最高报告 **+13.6%** accuracy 和 **11.4×** training speedup；相对收益与 initial top-64 output-token overlap 呈负相关（Pearson `r=-0.73`）。
+`[论文]` [Semi-OPD](#ref-semiopd2026) 把 rollout 固定为初始 student 在训练前一次性生成的缓存，优化时仍用当前 student 重算 log-prob 与逐 token advantage。论文在 17 组师生模型上对比了它与标准 OPD：Semi-OPD 在 **14 组**上表现更好，准确率最高提升 **+13.6%**，训练最高提速 **$11.4\times$**；相对收益与训练前 top-64 输出 token 重叠度呈负相关（Pearson $r = -0.73$）。
 
-`[本文归纳]` 这不是“旧 rollout 总比新 rollout 好”，而是把 on-policyness 拆成两侧：标准 OPD 让轨迹贴近 current student，但低 overlap pair 的 evolving rollout 可能同时离 teacher 越来越远；固定 initial-student cache 则牺牲一部分 freshness，换取 teacher compatibility。训练前应在目标 prompt 上量 initial overlap，并把 refresh 与 fixed cache 设为同预算 baseline，而不是先默认 refresh、失败后才调 learning rate 或 clip。论文主结果来自 DAPO-Math 和 reasoning benchmark，不能直接给 agent 或其它 domain 设通用 overlap 阈值。
+`[本文归纳]` 这并不是说“旧 rollout 总比新 rollout 好”，而是把 on-policy 匹配度拆成了两侧：标准 OPD 让轨迹紧贴当前 student，但在初始重叠度较低的师生组合里，随训练演化的 rollout 可能反而离 teacher 越来越远；固定初始 student 的缓存轨迹牺牲了一部分策略同步度，换来了与 teacher 的分布兼容。训练前应先在目标 prompt 上测量初始重叠度，把“持续刷新 rollout”与“固定初始缓存”设为同预算基线对照，而不是默认开启持续刷新、失败后才去调学习率或裁剪阈值。论文主结果来自 DAPO-Math 和推理评测集，不能据此直接给 agent 或其他领域设定通用的重叠度阈值。
 
 ## 把 feedback loop 拆成 conversion 与 broadcast
 
-`[论文]` [Learning Dynamics of OPD](#ref-hong2026) 将 on-policy 闭环拆成两个阶段：**conversion** 是 teacher-student discrepancy 能否转成有效参数更新；**broadcast** 是这些更新如何跨 prefix 改变预测，再重塑下一批 rollout 分布。这个拆分解释了两种看起来矛盾的失败：一边是师生差异仍大，student 参数却响应有限；另一边是局部 teacher agreement 变好，却提高了失败 continuation 的概率，让后续 rollout 接触到更不可靠的监督。
+`[论文]` [Learning Dynamics of OPD](#ref-hong2026) 将 on-policy 训练闭环拆成两个阶段：**conversion** 指师生分布差能否转化为有效的参数更新；**broadcast** 指这些更新如何跨前缀改变预测，进而重塑下一批 rollout 分布。这一拆分解释了两种看似矛盾的失败：一种是师生分布差仍大，student 参数却几乎没有响应；另一种是局部与 teacher 的一致度提高了，却同时抬高了失败续写（continuation）的概率，使后续 rollout 落入监督更不可靠的区域。
 
-`[本文归纳]` 因此，诊断不能只画一条 loss 曲线。conversion 至少要同时看梯度或参数响应、局部 teacher agreement 与 held-out 任务效果；broadcast 则要看更新后新采样的 continuation 成功率、状态覆盖和长度分布。论文还观察到，offline distillation 可以在 held-out accuracy 尚未立即上升时为后续 OPD 做准备；这说明“没有即时涨点”不等于 conversion 没发生，但是否值得进入 on-policy 阶段仍需新 rollout 的效果验证。该结论目前来自论文的语言模型实验，不是通用 warmup 配方。
+`[本文归纳]` 因此，诊断不能只盯一条 loss 曲线。查 conversion 至少要同时看梯度或参数变化量、局部师生一致度与留出集任务效果；查 broadcast 则要看更新后新采样续写的成功率、状态覆盖和长度分布。论文还观察到，离线蒸馏即便尚未让留出集准确率立即上升，也能为后续 OPD 改善初始条件；这说明“没有即时涨点”不等于 conversion 没发生，但是否值得切入 on-policy 阶段，仍需靠新采样 rollout 的实际表现验证。该结论来自论文的语言模型实验，不能直接当作通用 warmup 配方。
 
 ## 先查 student 是否离开 teacher 的有效区域
 
-`[本文归纳]` student-state 失稳可以按离开稳定域的方式分成四条路径。它们仍是有效诊断，但只回答 teacher 在当前状态上能否提供可靠信号：
+`[本文归纳]` student 状态失稳可以按离开稳定域的方式分成四条路径，它们共同回答一个前置问题——teacher 在当前状态上能否给出可靠信号：
 
 | 失真路径 | 触发条件 | 机制 | 代表论文 |
 |---|---|---|---|
@@ -75,54 +75,54 @@
 | 沿时间轴 | rollout 变旧（异步训练） | reverse-KL 信号基于过期的 student 分布计算 | AsyncOPD（FuriosaAI） |
 | 覆盖盲区 | student 从未访问 teacher 可达 state | teacher 没有机会在这些 state 上提供监督 | CoRD |
 
-`[论文]` [SFD 论文](#ref-liu2026)（中科院软件所 + 小红书，Liu et al. 2026）将沿生成轴的失真命名为 Supervision Fidelity Decay：student 自生成的 prefix 越长，teacher 的 next-token 分布置信度越低、判别力越弱，reverse-KL 里依赖 teacher 的纠偏信号随之衰减，student 的漂移会沿推理链逐步累积。这解释了为什么长生成任务上失真最重：他们的修复（用下一步的 teacher 置信度评估 top-K 候选 token，按组归一化后作为奖励）在 39k token 的 AIME-26 上取得 **+4.92** 的最大增益，六个数学与代码 benchmark 平均 +2.57。
+`[论文]` [SFD 论文](#ref-liu2026)（中科院软件所 + 小红书，Liu et al. 2026）将沿生成轴的失真命名为 Supervision Fidelity Decay：student 自生成的前缀越长，teacher 对下一个 token 的分布置信度越低、判别力越弱，reverse-KL 中依赖 teacher 的纠偏信号随之衰减，student 的漂移便沿推理链逐步累积。这解释了为什么生成越长失真越重。为此，作者改用下一步的 teacher 置信度评估 top-$K$ 候选 token，按组归一化后作为奖励；该方案在 39k token 的 AIME-26 上取得 **+4.92** 的最大增益，六个数学与代码 benchmark 平均提升 +2.57。
 
-`[论文]` [TrOPD](#ref-xing2026)（三星北京研究院，Xing et al. 2026）描述了沿模型轴的失真：teacher 和 student 分布差过大时，由 teacher 对 student 生成 token 的监督导出的 policy gradient 会变得不可靠，直至优化失败。修复是只在 teacher 监督可靠的区域做 OPD，外围区域改用梯度裁剪、掩码或 forward-KL。`[个人实验]` 工程侧也有相同判断：[@nrehiew_](#ref-nrehiew2026) 在 X 的推文中认为 teacher 应选同族模型，否则分布距离过大。`[论文]` [TRB](#ref-plyusov2026)（T-Tech，Plyusov et al. 2026）处理的是同一路径在训练早期的特例：student 起点弱，rollout 质量差，teacher 监督集中在低质量 prefix 上。修复是 warmup 阶段在以 student 为中心的 KL 信赖域内，选择与 teacher 最接近的行为策略来生成 rollout，KL 预算退火到零后回到纯 on-policy。
+`[论文]` [TrOPD](#ref-xing2026)（三星北京研究院，Xing et al. 2026）刻画了沿模型轴的失真：teacher 与 student 分布差距过大时，在 student 采样 token 上用 teacher 监督算出的策略梯度会失真，直至优化失败。对应的做法是只在 teacher 监督可靠的区域运行 OPD，区域外改用梯度裁剪、掩码或 forward-KL。`[个人实验]` 工程侧也有一致经验：[@nrehiew_](#ref-nrehiew2026) 在 X 推文中指出 teacher 应选同族模型，否则分布距离过大。`[论文]` [TRB](#ref-plyusov2026)（T-Tech，Plyusov et al. 2026）处理的是同一路径在训练初期的特例：student 起点弱、rollout 质量差，导致 teacher 监督集中在低质量前缀上。做法是在 warmup 阶段以 student 为中心划定 KL 信赖域，从中选取最接近 teacher 的行为策略来生成 rollout，待 KL 预算退火到零后再回到纯 on-policy 采样。
 
-`[论文]` 沿时间轴的失真来自异步训练系统：rollout 生成和 learner 更新解耦后，训练数据来自过期的 student 分布。[AsyncOPD](#ref-kang2026)（FuriosaAI，Kang et al. 2026）的系统性结论是 KL 方向决定脆弱性：teacher 加权的 forward KL 对 stale rollout 稳健，student 加权的 reverse KL 对 stale rollout 脆弱。将异步 RL 的稳定化手段用于 OPD，收效有限；更有效的是 OPD 专用的替代方案：在 learner 更新时，用当前 student 重算 reverse-KL 信号。配合多样本 Monte Carlo 压低方差，异步管线将吞吐提高 **1.6 到 3.8 倍**，精度与同步训练相当。
+`[论文]` 沿时间轴的失真来自异步训练系统：rollout 生成与 learner 更新解耦后，训练数据来自过期的 student 分布。[AsyncOPD](#ref-kang2026)（FuriosaAI，Kang et al. 2026）的系统结论是 KL 方向决定脆弱性：teacher 加权的 forward KL 对陈旧轨迹稳健，student 加权的 reverse KL 对陈旧轨迹脆弱。直接照搬异步 RL 的稳定化手段收效有限；更有效的做法是在 learner 更新时用当前 student 重算 reverse-KL 信号。配合多样本 Monte Carlo 估计压低方差后，异步管线吞吐提升 **1.6 到 3.8 倍**，精度与同步训练相当。
 
-`[论文]` [Prompt Breadth and Rollout Refresh Interact](#ref-hu2026) 把“数据更广”和“状态更新”放进同一个 3×3 对照：固定 14,080 条 trajectory 与 110 次 optimizer update，只改变 prompt 数量和生成响应所用的 policy snapshot。冻结初始 policy 的响应时，扩大 prompt breadth 让平均准确率从 21.16% 降到 19.05%；每次 update 都刷新响应时，则从 23.61% 升到 25.57%。论文报告的交互为 **4.07 个点**，95% paired interval 为 [2.00, 6.28]。因此，prompt 多样性不能脱离 rollout freshness 单独解释；“数据更广”不等于 student 实际访问了更多新的 on-policy state。
+`[论文]` [Prompt Breadth and Rollout Refresh Interact](#ref-hu2026) 把“数据更广”与“状态刷新”放进同一个 $3 \times 3$ 对照实验：固定 14,080 条轨迹与 110 步优化器更新，只改变 prompt 数量和生成回复所用的策略快照。冻结初始策略的回复时，扩大 prompt 覆盖面反而让平均准确率从 21.16% 降到 19.05%；每次更新都刷新回复时，扩大覆盖面则让准确率从 23.61% 升到 25.57%。两者的交互效应达 **4.07 个点**（95% 配对区间 $[2.00, 6.28]$）。可见 prompt 多样性不能脱离 rollout 刷新频率单独解释；覆盖更多题目，不等于 student 实际访问了更多当前策略下的新状态。
 
-`[论文]` [CoRD](#ref-chen2026) 处理的是另一类覆盖问题：student-only rollout 很少经过 teacher 能到达、student 尚未访问的 state。它保留 on-policy loss，只用 maximal coupling 把训练 state distribution 向 teacher 侧平移；师生分布同意时保留 student token，不同意时才替换 student 低估的 token。论文在六个 Qwen3 / Qwen3.5 base student、五个数学 benchmark 上，以相同步数和数据报告相对标准 OPD 的 pass@1 **+0.9 到 +2.0**、pass@8 **+1.2 到 +3.4**；一个 4B 的 frozen teacher-reached-state 对照中，CoRD 16 步达到的 gap closure，标准 OPD 80 步仍未达到。这些结果在论文设置中支持 student-only state coverage 存在盲区，不证明 teacher trajectory 应整体替代 student rollout。
+`[论文]` [CoRD](#ref-chen2026) 处理的是另一类覆盖缺口：纯 student 自采样很少经过“teacher 能到达、student 尚未访问”的状态。它保留 on-policy 损失，只借投机解码中的最大耦合（maximal coupling）把训练状态分布向 teacher 侧平移——在两分布重叠的概率区间内保留 student token，超出部分才改从被 student 低估的目标分布区间采样替换。论文在六个 Qwen3 / Qwen3.5 base student 和五个数学 benchmark 上，以相同步数和数据量相对标准 OPD 取得 pass@1 **+0.9 到 +2.0**、pass@8 **+1.2 到 +3.4** 的提升；在 4B 模型的固定 teacher 可达状态对照实验中，CoRD 训 16 步缩小的差距，标准 OPD 训到 80 步仍未追上。这组结果说明仅靠 student 自采样确实存在状态盲区，但并不意味着应当用 teacher 轨迹整体替代 student rollout。
 
-`[论文]` [O2PD](#ref-zu2026) 又把可靠性收窄到同一条 rollout 内部：teacher 在 student-generated context 上本来就是 off-policy，序列前后位置的 guidance 可靠性不必相同。论文的方法只在每条 rollout 的前 **20%** token 上应用对齐，并用 overlap gate 调节 support 与 divergence。20% 是该方法的实验设置，不是跨模型通用阈值；它带来的诊断意义是，不能只给整条轨迹算一个 teacher confidence 或 overlap，就假设每个位置都同样可学。
+`[论文]` [O2PD](#ref-zu2026) 进一步把可靠性拆到单条 rollout 内部：teacher 面对 student 生成的上文时本就处于 off-policy 状态，序列前后位置的引导可靠性并不一致。该方案只在每条 rollout 的前 **20%** token 上施加对齐，并用 overlap gate 平衡词表支撑集重叠与分布散度。20% 只是该实验的设定，不是跨模型通用阈值；它的诊断价值在于，不能只给整条轨迹算一个平均 teacher 置信度或重叠度，就默认序列每个位置都同样可学。
 
 ## 再查 teacher 差分是否就是要学的能力
 
-student 没有离域，也不代表 teacher-student discrepancy 可以原样学习。`[论文]` [OPSD 原论文](#ref-opsd2026) 的设置正好给出基线：student 与 teacher 从同一模型出发，student 只看问题并生成轨迹、持续更新；teacher 多看已验证参考答案，固定在初始策略，对同一 student prefix 给出全词表分布。这不是训练中始终共享参数的“同一个模型”，而是同一起点、不同条件、随后参数分离的两种策略。
+即便 student 没有离域，师生分布差也不一定能原样照搬学习。`[论文]` [OPSD 原论文](#ref-opsd2026) 的设置正好提供了基线：student 与 teacher 从同一模型初始化，student 只看问题并生成轨迹、持续更新；teacher 额外读取已验证的参考答案，参数固定在初始策略，对同一 student 前缀给出全词表分布。两者并非训练中始终共享参数的同一个模型，而是同一起点、不同输入条件、随后参数分离的两种策略。
 
-`[论文]` 原论文自己的控制已经暴露出 teacher 差分并不中性：少量 style token 的巨大 divergence 会压过数学 token 信号，因此使用 pointwise clipping；在其 Qwen3-1.7B AIME25 消融里，forward KL 优于 reverse KL 与 JSD；Qwen3-4B 对照中，full-vocabulary distillation 优于 sampled-token，而把 rollout 从 1,024 延长到 4,096 token 没有稳定增益。固定 teacher、裁剪异常位置和覆盖全词表都能稳定或强化信号，但这些操作仍不能证明剩余差分全是能力。
+`[论文]` 原论文的消融实验已经表明 teacher 差分并非纯粹的能力信号：少数风格词（style token）上的巨大散度会盖过数学推理 token 的信号，因此需要逐位置裁剪（pointwise clipping）；在其 Qwen3-1.7B AIME25 消融中，forward KL 优于 reverse KL 与 JSD；Qwen3-4B 对照中，全词表蒸馏优于采样 token 蒸馏，而把 rollout 从 1,024 延长到 4,096 token 并无稳定收益。固定 teacher、裁剪异常位置和覆盖全词表都能稳定或增强信号，但仍不能证明裁剪后剩下的差分全都对应目标能力。
 
-`[论文]` [On Repulsive and Attractive Teachers](#ref-baumann2026) 进一步用 attractive 与 repulsive self-distillation 分开观察 privileged teacher 的作用：向正确答案条件 teacher 靠近时，模型更短、更自信，也减少探索；远离 privileged teacher 时，响应变长，可能切入 latent thinking mode，最终不稳定。把正确答案条件 teacher 的 attraction 与错误答案条件 teacher 的 repulsion 结合后，两类 teacher 共有的行为偏移在论文设置里大体对消，剩下的 token 信号更接近正确性差分。
+`[论文]` [On Repulsive and Attractive Teachers](#ref-baumann2026) 用吸引（attractive）与排斥（repulsive）两类自蒸馏拆开了特权 teacher 的作用：靠近给定正确答案的 teacher 时，模型输出变短、置信度升高，探索随之减少；远离特权 teacher 时，输出变长，可能切入潜在思考模式（latent thinking mode），但训练最终失稳。将“靠近正确答案条件下的 teacher”与“远离错误答案条件下的 teacher”结合后，两类特权提示共有的行为偏移在论文设置下大体抵消，留下的 token 信号更接近真正的正确性差异。
 
-`[论文]` [Cal-OPD](#ref-he2026) 用正负 privileged intervention 估计 teacher 自身的 deviation region，只保留超出这一区域的 teacher-student discrepancy。数学推理实验中，留下的信号约占原 discrepancy 的 **52%–65%**，在论文所报模型规模上仍优于标准 OPD 与比较变体。这个比例不是通用配方；更重要的结论是，teacher 自己的 likelihood shift 必须和 capability gap 分开估计。
+`[论文]` [Cal-OPD](#ref-he2026) 通过正负特权干预估计 teacher 自身的偏移区间（deviation region），只保留超出该区间的师生分布差。在数学推理实验中，保留下来的信号约占原分布差的 **52%–65%**，在论文测试的模型规模上仍优于标准 OPD 及对比变体。这一比例本身不是通用配方；更关键的结论是，必须把特权信息引起的 teacher 自身似然偏移与真实的师生能力差分开估计。
 
-`[本文归纳]` 这会改变故障归因。看到长度缩短、置信度上升或 thinking mode 消失时，不能只在 student 侧找 length exploitation；也要检查这些变化是否已经存在于 privileged teacher。前一类问题通过限制 state、刷新 rollout 或重加权修；后一类问题需要对消或校准 teacher-side deviation。
+`[本文归纳]` 这会直接改变故障归因。看到输出变短、置信度升高或思考模式消失时，不能只在 student 侧排查长度捷径（length exploitation），还要检查这些变化是否本来就存在于带特权信息的 teacher 中。前者靠限制状态范围、调整 rollout 刷新或损失重加权来修；后者则需要抵消或校准 teacher 侧的固有偏移。
 
 ## 行为签名：训练曲线与真实能力脱钩
 
-`[本文归纳]` student-state 失真、teacher-side behavior shift 与 signal exhaustion 都会让训练指标和真实能力脱钩。至少要区分六种签名：
+`[本文归纳]` student 状态离域、teacher 自身行为偏移与可学习信号耗尽，都会让训练曲线与真实能力脱钩。排查时至少要区分六种表现：
 
 | 签名 | 表象 | 实际发生的事 | 检测量 |
 |---|---|---|---|
 | 长度捷径 | reward 上升 | student 用截断或冗余填充套取聚合目标的奖励 | 长度分布 vs 任务正确率 |
 | 后缀重复 | rollout 变长 | 恢复预算花在低信息量的重复后缀上 | teacher 确认的重复后缀占比 |
-| 伪收敛 | KL 下降 | 高概率 token 交集不动，能力无迁移 | top-K overlap（见[机制篇](../on-policy-distillation/)） |
+| 伪收敛 | KL 下降 | 高概率 token 交集不动，能力无迁移 | top-$K$ overlap（见[机制篇](../on-policy-distillation/)） |
 | 信号耗尽 | loss 高位停滞 | gradient-based learning-signal proxy 提前衰减 | loss 剩余量、signal proxy、gap recovery |
 | style-token 主导 | loss 被少量位置支配 | privileged teacher 的表达差异压过数学 token 信号 | token 类型切片的 divergence 与 clipping 前后收益 |
 | teacher 行为偏移 | 响应更短、更自信，或反向变长 | privileged intervention 改了生成行为，不只补充正确性 | 正负 intervention 的共享变化与对消后信号 |
 
-`[论文]` [Vanishing Learning Signals](#ref-vanish2026) 给出“信号耗尽”的训练曲线：在论文的代码与数学实验中，larger-scale teacher 的 loss 很早停滞，200 次 update 后平均最终 loss 降幅为 **25.1%**，self-RL teacher 对照为 **96.2%**；前者只回收 **13.0%–47.5%** 的 teacher–student performance gap。梯度型 learning-signal proxy 在大量 loss 尚未消除时提前下降。论文还观察到 student 参数相对变化仅 **0.025%–0.098%**、各层 linear CKA 均高于 **0.98**，据此提出 representation adaptation 受限可能参与 signal collapse，但明确没有证明因果；固定学习率、top-16 reverse-KL 与理想化 small-learning-rate 分析也限制了外推。
+`[论文]` [Vanishing Learning Signals](#ref-vanish2026) 展示了“信号耗尽”的训练曲线：在代码与数学实验中，使用更大尺寸 teacher 时 loss 很早就停止下降，200 步更新后平均最终 loss 降幅仅为 **25.1%**，而同尺寸 self-RL teacher 对照组达 **96.2%**；前者只追回 **13.0%–47.5%** 的师生性能差距。基于梯度的学习信号代理指标在剩余 loss 仍很高时就已提前衰减。论文同时观察到 student 参数相对变化仅 **0.025%–0.098%**、各层线性 CKA 均高于 **0.98**，据此提出表征适应受限可能参与了信号坍缩，但明确指出尚未证明因果关系；实验采用的固定学习率、top-16 reverse-KL 与理想化小学习率分析也限制了结论外推。
 
-`[论文]` 长度捷径由 [Demystifying OPD](#ref-ruiwang2026)（港中文 + 腾讯 AI Lab，Rui Wang et al. 2026）系统刻画。这篇论文先界定 OPD 的作用：它是探索催化剂（exploration catalyst），通过密集的 token 级引导将 student 引向正确推理路径，并不扩展能力上限；prompt 多样性比单题采样数更重要。明确这一定位后，两个病理就有了统一解释：师生失配（Student-Teacher Mismatch）指引导信号与任务正确性错位（沿模型轴失真的行为面）；长度套取（Length Exploitation）指聚合 token 目标造成的长度依赖捷径，student 探索的是退化的长度模式，偏离推理策略。他们的结论不再以 teacher 规模为重心：**调控后的信号质量，而非 teacher 大小，决定 OPD 成败**。
+`[论文]` 长度捷径由 [Demystifying OPD](#ref-ruiwang2026)（港中文 + 腾讯 AI Lab，Rui Wang et al. 2026）系统刻画。论文先界定 OPD 的角色：它是探索催化剂（exploration catalyst），靠密集的 token 级引导把 student 引向正确推理路径，并不扩展能力上限；prompt 多样性比单题采样数更重要。在这一前提下，两类常见病理有了统一解释：师生失配（Student-Teacher Mismatch）指引导信号与任务正确性错位（即沿模型轴失真的行为表现）；长度套取（Length Exploitation）指聚合 token 目标诱发的长度捷径，student 转去拟合退化的长度模式而非有效推理策略。作者的核心判断不再围绕 teacher 规模：**决定 OPD 成败的是调控后的信号质量，而非 teacher 大小**。
 
-`[论文]` 后缀重复来自压缩恢复场景。[ShortOPD](#ref-zhang2026)（字节跳动 + 中科院软件所，Zhang et al. 2026）观察到结构化剪枝后的模型 greedy pass@1 几乎归零，pass@k 却大幅可恢复，说明压缩降低了有用生成结果的概率，这些结果仍对应分布中的低概率区域，重复采样就能找回；可恢复区域的主要失效模式是后缀重复，长 rollout 会将早期用于恢复性能的 rollout 预算耗在这些低信息后缀上。修复是检测 teacher 确认的重复后缀，将重复开始前的存活 prefix 作为有效长度，按由短到长的训练日程（short-to-long）分配 rollout 预算：把分数恢复到未恢复值的约 **9 倍**，以四分之一训练时间（8.5 小时 vs 35.9 小时）达到与固定 8192-token 方案相当的性能。
+`[论文]` 后缀重复来自模型压缩后的恢复场景。[ShortOPD](#ref-zhang2026)（字节跳动 + 中科院软件所，Zhang et al. 2026）观察到，结构化剪枝后模型的贪心 pass@1 几乎归零，但多次采样下的 pass@k 仍显著回升，说明剪枝只是压低了有效生成路径的概率，并未将其从分布中抹除，靠重复采样仍能找回。该可恢复区间的主要失效模式是后缀重复，长 rollout 会把早期的恢复预算耗在低信息量的重复后缀上。修复做法是检测经 teacher 确认的重复后缀，把重复开始前的有效前缀作为实际可用长度，按由短到长（short-to-long）的日程分配采样预算：最终将得分提升至剪枝后未恢复基线的约 **9 倍**，仅用四分之一训练时间（8.5 小时 vs 35.9 小时）就达到了固定 8192-token 方案相当的性能。
 
 <a id="修复方案收敛为三类信号调控"></a>
 
 ## 修复方法：调 state、权重、监督量与目标几何
 
-`[本文归纳]` rollout source 是训练前的选择，不宜硬塞进失败后的修复目录。进入 refresh 路径后，2026 年各篇提出的修复动作可以按调控对象索引为四类：在哪里训练（限域）、给各位置的信号多大权重（重加权）、用什么量做监督（信号替换），以及 target 往哪里走、走多远（目标几何）。这是定位工程动作的目录，不是四个互相独立的因果轴。
+`[本文归纳]` 选定持续刷新 rollout 的路径后，2026 年各篇工作提出的修复动作可按调控对象归为四类：在哪里训练（限域与补覆盖）、给各位置多大权重（重加权）、用什么量做监督（信号替换或重算），以及目标分布往哪里推、推多远（目标几何）。工程实践中这些手段常组合使用，并非彼此独立。
 
 | 类别 | 做法 | 代表方案 |
 |---|---|---|
@@ -131,23 +131,23 @@ student 没有离域，也不代表 teacher-student discrepancy 可以原样学�
 | 信号替换或重算 | 换一个更可靠的监督量 | learner 时重算（AsyncOPD）、delta signal（OPD²）、contrastive / calibrated teacher discrepancy |
 | 目标几何 | 分开控制更新方向与目标距离 | D2-OPD 的 per-prefix hard KL 与自适应方向 |
 
-`[论文]` 重加权类里有一个直接来自 student 自身漂移的控制信号。[Blockwise Policy-Drift Gating](#ref-zheng2026)（独立研究者 Zheng & Jiang 2026）在 rollout 复用场景下，用行为 student 与当前 student 在采样 token 路径上的 log-prob 偏移（按 64-token 块聚合、去梯度、均值归一）重加权各位置损失，不改动 teacher 目标，也不改动 rollout 策略，四个数学 benchmark 的 mean pass@8 从 0.4978 提到 **0.5160**。信号完全来自 student 侧，说明是否离开稳定域可仅用 student 自己的信息检测。
+`[论文]` 重加权类里有一个完全取自 student 自身漂移的控制信号。[Blockwise Policy-Drift Gating](#ref-zheng2026)（独立研究者 Zheng & Jiang 2026）在 rollout 复用场景下，统计行为 student 与当前 student 在采样路径上的 log-prob 偏移（按 64-token 块聚合、停止梯度并做均值归一化），以此重加权各位置损失；在不改 teacher 目标也不改采样策略的前提下，四个数学 benchmark 的平均 pass@8 从 0.4978 升至 **0.5160**。控制信号完全来自 student 一侧，说明即便不查 teacher 分布，也能靠 student 自身的策略漂移识别离域位置。
 
-`[论文]` 信号替换类的代表方案之一是 [OPD²](#ref-heo2026)（NAVER AI Lab，Heo et al. 2026）：不再直接模仿 teacher 输出分布，改用 delta signal，即 teacher 与其推理调优前的 base model 之间的分布差。这个信号只保留推理调优带来的分布变化，剔除了 teacher 分布里与推理能力无关的部分，在数学、科学、代码 benchmark 上稳定超过常规 OPD。
+`[论文]` 信号替换类的代表方案之一是 [OPD²](#ref-heo2026)（NAVER AI Lab，Heo et al. 2026）：不再直接拟合 teacher 的输出分布，改用 teacher 与其推理微调前 base model 之间的分布差（delta signal）。这一信号只保留推理后训练带来的分布变化，剔除了 teacher 固有分布中与推理能力无关的成分，在数学、科学、代码 benchmark 上稳定优于常规 OPD。
 
-`[论文]` [D2-OPD](#ref-fangd2opd2026) 说明“信号往哪里推”和“推多远”也不该混成一个旋钮。既有 extrapolative OPD 会让 teacher shift 的幅度同时决定 target 距离；D2-OPD 用 per-prefix hard KL 单独约束距离，再用 teacher post-training shift 与 initial student-teacher gap 组合方向，并通过 forward KL 优化。论文在三类数学推理设置中都超过比较基线，最高报告 **+9.45** points。这个结果支持解耦诊断，但只覆盖 extrapolative OPD，不能直接把 hard-KL target 当成标准 OPD 的默认修复。
+`[论文]` [D2-OPD](#ref-fangd2opd2026) 说明“目标往哪个方向推”和“推多远”也不应绑在同一个旋钮上。以往的外推式（extrapolative）OPD 会让 teacher 偏移的幅度同时决定目标距离；D2-OPD 改用逐前缀的硬性 KL 上界单独约束步长，再结合 teacher 后训练偏移与初始师生差距确定更新方向，最后用 forward KL 优化。论文在三类数学推理设置中均优于对比基线，最高提升 **+9.45** 个点。这一结果验证了方向与距离解耦的价值，但实验仅覆盖外推式 OPD，不能直接把硬性 KL 目标当作标准 OPD 的默认修复。
 
-方法比较本身也可能制造假结论。`[论文]` [A Shared Learning Rate Is Not a Neutral Control](#ref-zhu2026) 在 GSM8K、Qwen2.5-1.5B student / 7B teacher、LoRA 的八档学习率上发现：dense supervision 只摆动 1.8 个点，而 selective arms 摆动 5.4–17.7 个点；相邻学习率就能翻转部分 selector 的显著性判断。这个 rate dependence 没在 MATH-500 的 LoRA 设置复现，所以它不是“选择性监督一定无效”的结论。更稳妥的验收是报告 arm × learning-rate matrix，而不是给所有 selector 共用一个 rate 后比较单列结果。
+横向比较不同修复方案时，控制变量本身也可能制造假结论。`[论文]` [A Shared Learning Rate Is Not a Neutral Control](#ref-zhu2026) 在 GSM8K（Qwen2.5-1.5B student / 7B teacher，LoRA）的八档学习率扫描中发现：全量监督（dense supervision）仅波动 1.8 个点，而选择性监督（selective arms）波动达 5.4–17.7 个点；切换到相邻学习率就能翻转部分 token 筛选器的显著性判断。这一学习率敏感性并未在 MATH-500 的 LoRA 设置中复现，论文也并非论证“选择性监督无效”，而是指出对比时不能让所有筛选器共用单一学习率只比一列结果，更稳妥的做法是报告“方法 × 学习率”矩阵。
 
-`[论文]` 工程侧的实现碎片化也表明可调控的维度很多：[EasyOPD](#ref-sun2026)（中科大 + 腾讯，Sun et al. 2026）指出现有 OPD 实现「在监督形式、tokenizer 兼容性、teacher 访问方式、监督粒度上差异巨大，难以复现和扩展」，作者据此基于 verl 构建了统一框架。
+`[论文]` 工程实现层面的碎片化也侧面反映出 OPD 可调环节众多：[EasyOPD](#ref-sun2026)（中科大 + 腾讯，Sun et al. 2026）指出现有 OPD 实现「在监督形式、tokenizer 兼容性、teacher 访问方式、监督粒度上差异巨大，难以复现和扩展」，作者据此基于 verl 构建了统一框架。
 
 ## 稳定域之外：内化与校准仍是独立问题
 
-`[本文归纳]` 除了 teacher-side deviation，还有两类问题不能被 student-state 稳定域吸收，根源在蒸馏目标的使用方式。
+`[本文归纳]` 除了 teacher 自身的行为偏移，还有两类问题也无法靠约束 student 状态解决，根源在于蒸馏目标的使用方式。
 
-`[论文]` 第一类涉及 context 内化。OPD 可以把 system prompt、task hint 这类只在训练时提供的 privileged context 内化进 student，推理时不再需要。[When Context Returns](#ref-xunwang2026)（清华 IIIS，Xun Wang et al. 2026）报告了一个反直觉现象：在许多设置中，将原 context 再次提供给蒸馏后的 student，性能反而下降，连原本在没有 context 时也能做对的样例都受损。他们提出上下文可移除性（context removability）作为稳健内化的必要条件：context 重新出现时 student 行为保持稳定。修复方案是一个一致性正则（以无 context 输出为固定参照，并用 forward KL 惩罚相对该输出的偏离），在 12 种配置中的 **11 种**里减轻了这种损害；表示层分析显示，内化成功的 student 的隐藏状态（hidden state）与 context 是否在场几乎无关。
+`[论文]` 第一类涉及 context 内化。OPD 可以把训练期才提供的 system prompt 或任务提示（privileged context）内化进 student 参数，使推理时不再依赖这些提示。[When Context Returns](#ref-xunwang2026)（清华 IIIS，Xun Wang et al. 2026）报告了一个反直觉现象：在许多设置下，推理时重新把原 context 提供给内化后的 student，性能反而下降，连原本不给 context 也能答对的样本都会受损。作者提出将上下文可移除性（context removability）作为稳健内化的必要条件，即原 context 再次出现时 student 行为仍保持稳定。对应的修复是加入一致性正则——以无 context 时的输出为固定参照，用 forward KL 惩罚带 context 时的输出偏离——在 12 种配置中的 **11 种**里缓解了这一退化；表征分析也显示，成功内化后 student 的隐藏状态几乎不再受 context 是否在场影响。
 
-`[论文]` 第二类涉及置信度。[三阶段校准分析](#ref-shuhaoli2026)（宁波东方理工 + 港理工，Shuhao Li et al. 2026）比较 SFT、RL、OPD 三种后训练方法如何改变置信度：OPD 产生的推理前置信度（pre-reasoning）对后续决策最有帮助，但其置信度在生成后段可能出现反向校准（置信度越高，答案反而越可能错）；只在可靠的相对位置区间使用置信度（PosConf），能将 OPD 早停在较紧的 token 预算下的收益提升至 **4.3 个点**。用 OPD student 的置信度做早停或聚合时，必须将 token 位置一并作为条件考虑。
+`[论文]` 第二类涉及置信度校准。[三阶段校准分析](#ref-shuhaoli2026)（宁波东方理工 + 港理工，Shuhao Li et al. 2026）对比了 SFT、RL、OPD 三种后训练方法对置信度的改造：OPD 在推理开始前（pre-reasoning）给出的置信度最利于后续决策，但在生成后段可能出现反向校准（置信度越高，答案反而越容易错）。在较紧的 token 预算下，只在可靠的相对位置区间读取置信度（PosConf），可将 OPD 早停策略的收益提升至 **4.3 个点**。因此，拿 OPD student 的置信度做早停或投票聚合时，必须把 token 的相对位置一并纳入条件。
 
 ## 参数空间视角：OPD 有自己的更新几何
 
@@ -155,13 +155,13 @@ student 没有离域，也不代表 teacher-student discrepancy 可以原样学�
 
 ## 把学习效率与端到端算力账分开
 
-`[论文]` [Unpacking the Compute Efficiency of Strong-to-Weak OPD against GRPO](#ref-liucompute2026) 直接比较 held-out accuracy 与 training FLOPs。论文报告，在 matched external post-trained teacher 设置下，vanilla reverse-KL OPD 通常不如 GRPO 的 accuracy / training FLOP，并且经常出现 response-length inflation。dense token supervision 因此不是天然的算力优势。
+`[论文]` [Unpacking the Compute Efficiency of Strong-to-Weak OPD against GRPO](#ref-liucompute2026) 直接按训练 FLOPs 对齐比较留出集准确率。在给定同等外部后训练 teacher 的设置下，标准 reverse-KL OPD 的单位算力准确率收益通常不如 GRPO，且经常伴随回复长度膨胀。可见逐 token 的密集监督并不天然带来算力优势。
 
-teacher 与使用目的改变后，账也会改变。用 student 自己的 GRPO checkpoint 当 teacher 时，论文在数学任务上用约 **1/50** 的 distillation FLOPs 恢复到该 checkpoint 的准确率；但得到这个 checkpoint 的 GRPO 成本已经发生，单领域里再蒸馏只会增加总成本。跨域 consolidation 才是另一种用途：两域和四域的 distillation stage 分别只占 specialist training FLOPs 的 **5.2%** 与 **8.0%**，两域完整 pipeline 相对 joint GRPO 报告少 **42.0%** 总 FLOPs。`[本文归纳]` 因此，验收必须说明算的是 distillation stage、specialist training 还是整个多域 pipeline；不能拿阶段性的 distillation 省算力证明端到端训练更便宜。
+一旦改变 teacher 来源与使用目的，算力账也会随之改变。若用 student 自身的 GRPO checkpoint 当 teacher，在数学任务上只需约 **1/50** 的蒸馏 FLOPs 就能恢复该 checkpoint 的准确率；但训练这个 checkpoint 的 GRPO 成本已经发生，在单一领域内再蒸馏一遍只会增加总开销。跨域多专家合并（consolidation）才是真正省算力的场景：两域和四域合并中，蒸馏阶段分别只占专家训练 FLOPs 的 **5.2%** 与 **8.0%**，两域完整管线的总 FLOPs 较联合 GRPO 减少 **42.0%**。`[本文归纳]` 因此，验收算力效率时必须写清统计口径是蒸馏单阶段、专家训练还是完整多域管线；不能拿蒸馏单阶段的低开销去证明端到端训练更便宜。
 
 ## 边界与未决问题
 
-`[本文归纳]` 三点边界。其一，稳定域目前没有统一可测指标：teacher confidence、initial overlap、KL 信赖域、staleness 与 drift gate 只是不同 proxy；OPSD 的 style-token divergence、teacher-side deviation、conversion / broadcast 与 signal exhaustion 也说明单个 state-distance 指标不可能覆盖全部失效。其二，采样和修复旋钮不能假设正交：prompt breadth 与 rollout refresh 已出现受控交互，selector 与 learning rate 也会耦合；Semi-OPD、CoRD 与 O2PD 来自特定 reasoning setup，尚不能给出统一的 state source 或 reliable-prefix 阈值。其三，量化数字来自不同模型、benchmark、teacher 来源与训练预算，横向只能比较机制方向；必须分开 distillation-stage 与 total-pipeline FLOPs，不能把单篇增益直接排成方法榜单。
+`[本文归纳]` 落地诊断时还需留意三道边界。其一，稳定域目前没有统一可测指标：teacher 置信度、初始重叠度、KL 信赖域、轨迹陈旧度与策略漂移门控只是不同侧面的代理量；OPSD 的风格词散度、teacher 自身偏移、conversion / broadcast 分离以及信号提前耗尽也说明，单一的状态距离指标不可能覆盖全部失效。其二，采样策略与修复旋钮不能默认正交：prompt 宽度与 rollout 刷新已测出受控交互，token 筛选器也会与学习率耦合；Semi-OPD、CoRD 与 O2PD 的结论均来自特定推理实验，尚不能给出跨场景通用的采样来源或可靠前缀比例。其三，各篇的量化收益来自不同基座、benchmark、teacher 来源与训练预算，横向只能对比机制方向；评估成本时必须分开统计蒸馏单阶段与完整管线总 FLOPs，不能把单篇涨点直接排成方法优劣榜。
 
 ## Reference
 

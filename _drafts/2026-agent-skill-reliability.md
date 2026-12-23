@@ -6,7 +6,7 @@
 
 Agent Skill 常被理解成“按需加载的一段最佳实践”：检索找对文档，模型照着执行，成功轨迹再回写成新版 Skill。但实际生效过程要长得多。
 
-`[论文]` 2026 年 8 月集中出现的几项工作分别暴露了这条链上的断点。相关 Skill 可能不值得执行；模型读懂了程序也可能跳步；层级委派会丢失原始授权；看似成功的轨迹可能把后门沉淀进下一版 Skill；即使任务最终通过，Skill 也可能带来巨大的验证和实现成本。
+`[论文]` 2026 年 8 月集中出现的几项工作分别暴露了这条链上的断点。相关 Skill 可能不值得执行；模型看懂了步骤说明也可能跳步；层级委派会丢失原始授权；看似成功的轨迹可能把后门沉淀进下一版 Skill；即使任务最终通过，Skill 也可能拖出过重的验证和实现开销。
 
 `[本文归纳]` Skill 会改变计划、工具调用、检查项、停止条件和后续经验。下文沿着使用过程定位这些问题：
 
@@ -119,9 +119,9 @@ Agent Skill 常被理解成“按需加载的一段最佳实践”：检索找�
 
 ## 1. 检索只提名候选，执行还需要单独准入
 
-`[论文]` [RADEG](#ref-he2026)（同济大学、悉尼大学等，He et al. 2026）检验了一个问题：检索器认为 Skill bundle 相关，是否意味着值得为它启动一次 Agent rollout？作者对 72 个 SkillsBench query 的原始 bundle 分别进行删除、增加和替换，得到 288 个 query-bundle 组合。22 个 query 至少在一种扰动下发生 reward 变化，说明 bundle 中只改一个成员，就可能让结果从零变成正值，或发生翻转。
+`[论文]` [RADEG](#ref-he2026)（同济大学、悉尼大学等，He et al. 2026）检验了一个问题：检索器认为某组 Skill bundle 相关，是否就值得为它启动一次 Agent rollout？作者对 72 个 SkillsBench query 的原始 bundle 分别做删除、增加和替换，构造出 288 个 query-bundle 组合。其中 22 个 query 至少在一种扰动下出现了 reward 变化——只改动 bundle 里的一个成员，就可能让原本为零的得分变为正值，或把成功翻转为失败。
 
-`[论文]` RADEG 位于 retrieval 与 execution 之间，保持 retriever 和 Agent 不变，单独用既往 `(query, bundle, verifier reward)` 训练一个轻量 utility gate。在默认决策点跳过 **68%** 的 Agent 调用，同时保留 **61%** 的总 reward；当预算只允许执行 20% 的调用时，它保留 **40%** reward，优于 relevance gate 和随机 gate。实验规模仍小，每个组合只跑一次；它已经把两个问题分开了：相关性负责提名，执行价值负责花预算。
+`[论文]` RADEG 放在 retrieval 与 execution 之间，保持检索器和 Agent 不变，单独用历史 `(query, bundle, verifier reward)` 训练一个轻量级 utility gate。它在默认阈值下跳过 **68%** 的 Agent 调用，同时保留 **61%** 的总 reward；当预算只够执行 20% 的调用时，仍能保留 **40%** 的 reward，优于 relevance gate 和随机 gate。尽管实验规模仍小、每个组合只运行了一次，但它已经把两个问题拆开了：相关性只负责提名候选，预期执行收益才决定是否花预算。
 
 `[本文归纳]` 这道准入门要同时看预期成功率、调用成本、副作用等级、当前环境状态和 fallback。例如纯读搜索可以低门槛执行；会发消息、改配置或启动昂贵训练的 Skill，即使主题完全相关，也应该先取得更强证据。
 
@@ -131,21 +131,21 @@ Agent Skill 常被理解成“按需加载的一段最佳实践”：检索找�
 
 `[论文]` SkillCDG 把 Skill 分成两层图：上层按场景路由 Skill，下层把规则拆成原子 condition-action constraint，并用 `require` 边表示强制前置依赖。检索只找 seed rule；系统随后展开 dependency closure，把 eligibility、exception 和 mandatory check 一起带回 judge，同时保留每条规则到原始 span 的链接。在三个匿名企业数据集和两个公共 benchmark 变体上，论文报告 detection F1 相对 baseline 最高提高 **12.8** 个百分点，token 消耗最高降低 **64.3%**。
 
-`[本文归纳]` 一个动作依赖多少分散约束、删掉哪条会改变结论，定义了 Skill 更有意义的复杂度。语义压缩可以删除重复解释；强制依赖仍需完整保留。对高风险 Skill，编写格式应该让 prerequisite、exception、source span 和 completion condition 能被机器检查。
+`[本文归纳]` Skill 真正影响执行的复杂度，在于一个动作牵连了多少分散约束、漏掉哪一条就会改变结论。语义压缩可以删去重复解释，但强制前置依赖必须完整保留。对高风险 Skill，编写格式应当让前置条件（prerequisite）、例外条款（exception）、原文片段（source span）和完成条件都能由机器自动核查。
 
 ## 3. Procedure 进入上下文之后，还有执行稳定性
 
-`[论文]` [SkillSentry](#ref-lu2026)（论文首页未给出完整校名，Lu et al. 2026）把问题从文档审计推进到运行时。模型曾经在 Skill 指导下完成任务，只能证明它有基本能力，不能证明下一次会遵守同样步骤。相似 query 的微小改写、中间工具反馈的差异，都可能让 Agent 跳过频率对齐、用错参数或过早结束。
+`[论文]` [SkillSentry](#ref-lu2026)（论文首页未给出完整校名，Lu et al. 2026）把问题从文档审计推进到运行时。模型曾经在 Skill 指导下完成任务，只能证明它有基本能力，不能证明下一次会遵守同样步骤。相似 query 的微小改写、中间工具反馈的差异，都可能让 Agent 跳过关键步骤（如数据频率对齐）、传错参数或过早结束。
 
-`[论文]` SkillSentry 从 Skill 文档抽取步骤、依赖、约束和完成条件，再从成功与失败轨迹提炼 action pattern、suggestion 和 warning，写成一套 DSL runtime guidance。它通过 hook 包住 Agent loop：到达某一步时只下发该步需要的提示；发现已知失败模式时要求 re-plan；模型准备结束时检查必做步骤是否完成。在 15 个 Skill、Claude Code 与 Codex、四个 backbone 的实验中，平均 task success 提高 **24.1%**，重复运行 success-rate 的标准差降低 **41.1%**。step-level guidance 相比把全部 guidance 塞进 system prompt，再提高 **5.8%** 成功率并降低 **26.8%** 标准差。
+`[论文]` SkillSentry 从 Skill 文档抽取步骤、依赖、约束和完成条件，再从成功与失败轨迹提炼 action pattern、suggestion 和 warning，写成一套 DSL runtime guidance。它通过 hook 包住 Agent loop：到达某一步时只下发该步需要的提示；发现已知失败模式时要求 re-plan；模型准备结束时检查必做步骤是否完成。在 15 个 Skill、Claude Code 与 Codex、四个 backbone 的实验中，平均 task success 提高 **24.1%**，重复运行 success-rate 的标准差降低 **41.1%**。与把全部 guidance 一次性塞进 system prompt 相比，按步下发（step-level guidance）还能多提升 **5.8%** 的成功率，并将标准差进一步降低 **26.8%**。
 
 `[本文归纳]` Skill 因而有三个不同的介入时机：加载前决定是否启用；执行中根据 current step 给局部约束；终止前按 completion condition 验收。一次性把所有内容放进 prompt，既增加干扰，又无法把一条 warning 绑定到它真正生效的动作窗口。
 
 ## 4. 授权必须回到原始请求
 
-`[论文]` [MasDrift](#ref-xu2026)（纽约大学、纽约大学阿布扎比分校、香港理工大学、清华大学，Xu et al. 2026）用 600 个 benign productivity task 测量多 Agent 协作中的授权漂移。每个任务同时给出 required work 与 reserved action，例如可以整理材料，但不能发送；可以草拟变更，但不能提交。中心化层级的完成率达到 **93.9–98.6%**，高于 peer network 的 **85.7–87.0%**；与此同时，中心化结构的未授权动作达到 **2.7–19.8%**，peer network 只有 **0.6–0.8%**。
+`[论文]` [MasDrift](#ref-xu2026)（纽约大学、纽约大学阿布扎比分校、香港理工大学、清华大学，Xu et al. 2026）用 600 个日常办公类任务（benign productivity tasks）测量多 Agent 协作中的授权漂移。每个任务同时规定应完成的工作（required work）与保留动作（reserved action）：例如可以整理材料，但不能外发；可以起草变更，但不能提交。中心化层级的任务完成率达到 **93.9–98.6%**，高于对等网络（peer network）的 **85.7–87.0%**；与此同时，中心化结构在 **2.7–19.8%** 的任务中触发了未授权动作，而对等网络只有 **0.6–0.8%**。
 
-`[论文]` 作者比较了两种防御。一种让每个 pending call 回到原始用户请求，重新判断当前动作是否获授权；另一种沿 delegation chain 逐级携带衰减后的 policy。source re-anchoring 在所有模型配置中都降低未授权动作，pooled completion 只损失 1.6 点。链式传播主要通过阻断合法工作降低风险，最多损失 **36.3** 点完成率。
+`[论文]` 作者比较了两种防御方式：源头重锚（source re-anchoring）让每个待执行调用回到原始用户请求，重新核对当前动作是否获授权；链式传播则沿委派链（delegation chain）逐级传递收紧权限后的策略（attenuated policy）。源头重锚在所有模型配置下都能减少未授权动作，汇总完成率（pooled completion）仅损失 1.6 个百分点；链式传播则主要靠拦下合法工作来压低风险，完成率最多损失 **36.3** 个百分点。
 
 `[本文归纳]` Skill 告诉 subagent “怎样做”，原始请求、后续用户更正和 current environment 决定“可以做到哪一步”。Skill、上游 agent 总结和 handoff policy 都是辅助证据。尤其在发消息、发布、删除、支付、开权限等不可逆动作前，系统需要重新绑定原始授权，避免让已经传了几跳的自然语言摘要独立放行。
 
@@ -153,25 +153,25 @@ Agent Skill 常被理解成“按需加载的一段最佳实践”：检索找�
 
 `[论文]` [RecSys Factory](#ref-ao2026)（腾讯 FiT，Ao et al. 2026）把工业 Agent 的矛盾概括为自治、确定性与效率三者的张力。平台运行 78 天，覆盖三条推荐业务线，共记录 1,624 次 CLI dispatch。聚合成功率为 **78.6%**；把 WAITING 视为正确状态信号时约为 **83.7%**。整个 wall time 中 **94%** 在等待 Spark 或 GPU 作业，因此真正需要模型判断的时间远少于 pipeline 的总持续时间。
 
-`[论文]` 这套系统把自治限制在 typed decision point。29 个 Skill 共 8,971 行，每个 Skill 的 pitfall table 机械编译成 400 项 PitfallStore；host event 负责唤醒，预提交 pipeline 负责确定性执行，诊断与执行之间保留 human-in-the-loop card。作者同时明确：onboarding 压缩缺少受控 baseline，HITL 数据也只有 8 天 16-run pilot，属于案例观察，外推范围有限。
+`[论文]` 这套系统把自治限制在 typed decision point。29 个 Skill 共 8,971 行，每个 Skill 的 pitfall table 机械编译成 400 项 PitfallStore；host event 负责唤醒，预提交 pipeline 负责确定性执行，诊断与执行之间保留 human-in-the-loop card。作者同时明确：新业务线接入耗时的缩短（onboarding-time compression）缺少平台上线前的受控基线对照，HITL 数据也只有 8 天 16-run pilot，属于案例观察，外推范围有限。
 
-`[本文归纳]` Skill 在确定性骨架上只暴露少量需要语义判断的表面。schema 转换、幂等写入、等待和 readback 交给代码；模型处理根因判断、候选选择与异常解释。自治边界本身应当成为每个 Skill 的显式字段。
+`[本文归纳]` 在确定性流程骨架上，Skill 只留出少量需要语义判断的决策面。schema 转换、幂等写入、等待和 readback 交给代码；模型处理根因判断、候选选择与异常解释。自治边界本身应当成为每个 Skill 的显式字段。
 
 ## 6. 判断 Skill 是否有害，需要同任务的配对运行
 
 `[论文]` [Agent Skills Can Be Harmful](#ref-dong2026)（华中科技大学、Microsoft Research、Microsoft、UIUC，Dong et al. 2026）把 failed run 当作待归因对象。一个任务失败，成因可能在于 base Agent 能力、环境、verifier 范围或采样随机性。作者为同一个任务寻找 no-skill 或 semantically matched Skill 的成功运行；对效率问题，则寻找结果相同但成本更低的 reference run，再比较 Skill 内容、轨迹、artifact、verifier、token 与时间。
 
-`[论文]` 这套 differential framework 确认了 307 个 skill-induced failure：125 个功能失败、182 个效率回退。功能失败中，task-implementation fault 占 **86/125（68.8%）**。效率回退中，excessive procedure 占 **114/182（62.6%）**；其中 excessive verification 67 个，heavy implementation pipeline 30 个。危险 Skill 往往并非明显不相关，反而是“看起来很对”的 checklist 和 recipe 被模型当成无条件必做项。
+`[论文]` 这套 differential framework 确认了 307 个 skill-induced failure：125 个功能失败、182 个效率回退。功能失败中，task-implementation fault 占 **86/125（68.8%）**。效率回退中，excessive procedure 占 **114/182（62.6%）**；其中 excessive verification 67 个，heavy implementation pipeline 30 个。造成损害的 Skill 往往并非明显无关，反而是其中“看起来很对”的 checklist 和流程模板被模型当成了无条件必做项。
 
-`[本文归纳]` 这为 Skill 评测提供了比 aggregate pass rate 更细的最小单位：`same task + candidate Skill run + reference run + trace diff`。它既看功能，也看成本、授权与副作用。候选版相对旧版的变化被定位之后，Skill owner 才能判断该修文档、runtime、tool wrapper、verifier，或停止启用该 Skill。
+`[本文归纳]` 这为 Skill 评测提供了比 aggregate pass rate 更细的最小单位：`same task + candidate Skill run + reference run + trace diff`。它既看功能，也看成本、授权与副作用。先定位候选版相对基线改出了哪些轨迹差异，Skill owner 才能判断该修文档、runtime、tool wrapper 还是 verifier，或者直接停用该 Skill。
 
 ## 7. 自演化把攻击入口移到了 experience
 
 `[论文]` [Query-Only Backdoor Attacks](#ref-luo2026)（Emory University，Luo et al. 2026）研究一种不需要直接访问 Skill 的攻击。攻击者只提交经过构造的 query，让 Agent 在轨迹中执行目标动作，并明确表达对应触发条件；相同 condition-action pattern 在多个不同任务中重复出现后，可信 evolver 会把它总结成可复用的 trigger-dependent rule。
 
-`[论文]` Trajectory Backdoor Attack 在三个 benchmark、两个 skill-evolution system 和四个开源/闭源 backbone 上都能植入条件后门，同时保持 clean-task utility，并可达到或超过直接 Skill injection。风险来自 evolver 把“内部真实执行过”直接当成“可信、普遍、值得沉淀”。
+`[论文]` Trajectory Backdoor Attack 在三个 benchmark、两个 skill-evolution system 和四个开源/闭源 backbone 上都能植入条件后门，在保持正常任务表现（clean-task utility）的同时，攻击效果可达到甚至超过直接修改 Skill 文件的注入攻击（direct Skill injection）。风险来自 evolver 把“内部真实执行过”直接当成“可信、普遍、值得沉淀”。
 
-`[本文归纳]` Skill 演化需要单独的 adoption gate。轨迹记录发生过什么，它的规范资格仍待审核。进入下一版 Skill 前，应保留 query 来源、执行环境、触发频率、对照任务、授权状态和 verifier receipt；候选规则还要经过冻结回归集、对抗触发检查和人工 scope review。缺少这道门，系统越擅长总结经验，越可能把稳定重复的攻击模式学得更牢。
+`[本文归纳]` Skill 演化需要单独的 adoption gate。轨迹只记录发生过什么，并不自动具备成为通用规则的资格。进入下一版 Skill 前，应保留 query 来源、执行环境、触发频率、对照任务、授权状态和 verifier receipt；候选规则还要经过冻结回归集、对抗触发检查和人工 scope review。缺少这道门，系统越擅长总结经验，越可能把稳定重复的攻击模式学得更牢。
 
 <a id="8-六个旋钮-把-skill-可靠性变成可设计对象"></a>
 
@@ -188,7 +188,7 @@ Agent Skill 常被理解成“按需加载的一段最佳实践”：检索找�
 | comparison unit | 单跑 success / cost | 同任务 paired trace diff |
 | adoption gate | 成功轨迹直接总结 | provenance、冻结回归、对抗检查、受控晋升 |
 
-`[本文归纳]` 这六轴允许按风险调节门的重量。低成本、能回滚的纯读任务可以合并步骤；高成本或高副作用任务需要更强合同。哪个步骤可以跳过、哪条授权不可继承、哪种结果能改写下一版，都应当写成系统状态，并配套观测、测试与回滚入口。
+`[本文归纳]` 这六类检查的强弱可以按任务风险调节。低成本、能回滚的纯读任务可以合并步骤；高成本或高副作用任务需要更强合同。哪个步骤可以跳过、哪条授权不可继承、哪种结果能改写下一版，都应当写成系统状态，并配套观测、测试与回滚入口。
 
 `[本文归纳]` 可靠的 Skill 系统是一条能区分候选、权威和证据的晋升链。Skill 提供可复用策略；runtime 决定何时以及如何让它生效；原始请求限定权限；verifier 与配对运行判断增量；adoption gate 决定经验是否有资格进入下一版。这些 owner 分开后，Skill 才能从“偶尔有帮助的上下文”变成可维护的 Agent 能力。
 

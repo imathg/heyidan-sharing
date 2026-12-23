@@ -7,9 +7,9 @@
 
 同样使用 4-bit，问题可能发生在不同位置：数值格式带来累积舍入偏置，少量激活异常值扩大量化范围，关键数字或运算符被改写后使推理出错。诊断对象不同，改格式、旋转激活分布和补训练信号就不能当作可互换的修法。
 
-下文对照 UFP4、ReQAT、TWLA，以及预训练和推理侧的相关配方，分别说明它们改了什么、在哪种设置上获得收益。KV cache 容量和小批量解码延迟也纳入比较，但它们是效率问题，不自动证明同一种精度损失机制。
+同属 4-bit 路线的工作分布在预训练、QAT、训练后量化和推理各阶段；KV cache 容量压缩与小批量解码加速也一并纳入对照，但这两项解决的是硬件效率问题，不能反推背后的精度损失服从同一机制。
 
-> **先定位误差发生在哪个对象，再选量化修复方法。网格偏置、激活异常值和低熵 token 是三种不同测量；现有材料没有证明它们服从同一个“尖锐度”指标。**
+> **先定位误差落在哪个对象上，再选量化修复方法。网格偏置、激活异常值和低熵 token 测量的是三类不同属性，现有材料没有证明它们服从同一个“尖锐度”指标。**
 
 > 正文每条 claim 都带 `[论文]` / `[tech report]` / `[个人实验]` / `[本文归纳]` 四档 tag 之一。tag 体系见 [本站约定](../../meta/#claim-tags)。
 
@@ -86,7 +86,7 @@
 
 ## 三类精度损失，发生在不同对象上
 
-三篇工作分别测量数值网格、输出 token 和激活分布。它们都涉及低精度误差，但测量对象和修复机制不同。
+三篇代表工作分别从数值网格、输出 token 和激活分布切入：
 
 | 层 | 工作 | 损伤描述 |
 |---|---|---|
@@ -94,13 +94,13 @@
 | 语义 | [ReQAT](#ref-reqat) | low-entropy token（数字、运算符）被量化噪声放大成级联错误 |
 | 分布 | [TWLA](#ref-twla) | heavy-tailed 激活 outlier 把激活钉在高精度 |
 
-`[论文]` [UFP4](#ref-ufp4) 分析 NVIDIA/AMD 硬件使用的 E2M1（FP4）格式：可表示值之间间距不等，量化时产生系统性的负向 rounding 误差，论文称之为 shrinkage bias。这个偏置逐层乘性累积，训练中常用的 Random Hadamard Transform 还会进一步放大它，解释了既有 E2M1 配方的训练不稳定。问题落在格式的网格几何上。
+`[论文]` [UFP4](#ref-ufp4) 分析 NVIDIA/AMD 硬件使用的 E2M1（FP4）格式：可表示值之间间距不等，量化时会产生系统性的负向舍入误差（论文称为 shrinkage bias）。这一偏置逐层乘性累积，训练中常用的随机 Hadamard 变换（Random Hadamard Transform，RHT）还会进一步放大它，进而导致既有 E2M1 训练配方失稳。问题落在格式的网格几何上。
 
-`[论文]` [ReQAT](#ref-reqat) 看的是 token 分布：把 weight、activation、KV cache 全量化到 4-bit 后，失效集中在 low-entropy token 上。这些是数字、运算符这类精确符号，模型在这里几乎没有不确定性，量化噪声一旦改写就触发级联错误。问题落在分布最尖锐的那批 token 上。
+`[论文]` [ReQAT](#ref-reqat) 检查的是输出 token 分布：把权重、激活与 KV cache 全部量化到 4-bit 后，错误集中在数字、运算符等 low-entropy token 上。模型在这些位置原本几乎没有不确定性，一旦被量化噪声改写预测结果，就会触发后续推理的级联错误。问题落在分布最尖锐的那批 token 上。
 
-`[论文]` [TWLA](#ref-twla) 看的是激活的形状：heavy-tailed 分布里少数 outlier 决定了量化范围，既有方法因此只能把激活留在高精度，限制端到端加速。问题落在分布的长尾上。
+`[论文]` [TWLA](#ref-twla) 看的是激活值的分布形态：长尾（heavy-tailed）分布中少数 outlier 撑大了量化范围，迫使既有方法把激活留在高精度，限制了端到端加速。问题落在激活分布的长尾上。
 
-`[本文归纳]` 这些结果支持按失效位置选择修法，不支持把三种测量直接等同。token 熵描述输出分布的不确定性，激活异常值描述张量中的数值范围，网格偏置描述数值格式与舍入误差；不能由其中一项推算另外两项。下一节按实际干预对象比较配方。
+`[本文归纳]` 这些结果支持按失效位置选择修法，不支持把三种测量直接等同。token 熵描述输出分布的不确定性，激活异常值描述张量中的数值范围，网格偏置描述数值格式与舍入误差；不能由其中一项推算另外两项。
 
 <a id="把精度预算挪到尖锐处的四种机制"></a>
 
@@ -108,32 +108,32 @@
 
 | 机制 | 代表 | 做法 |
 |---|---|---|
-| 换网格几何 | [UFP4](#ref-ufp4) | 用均匀 4-bit（E1M2/INT4）替代非均匀 E2M1，对三个训练 matmul 都做 RHT，只对梯度做 stochastic rounding |
-| 旋转分布 | [TWLA](#ref-twla) | Kronecker 结构正交旋转将权重重塑成 ternary-friendly 的三峰分布，共享旋转同时从统计上减弱激活 outlier |
+| 换网格几何 | [UFP4](#ref-ufp4) | 用均匀 4-bit（E1M2/INT4）替代非均匀 E2M1，对训练中的三个 matmul 均做 RHT，只对梯度做 stochastic rounding |
+| 旋转分布 | [TWLA](#ref-twla) | 用 Kronecker 结构的正交旋转把权重重塑为适合三值量化的三峰分布，并借同一旋转在统计上压低激活 outlier |
 | 加细 scale 粒度 | [UltraQuant](#ref-ultraquant) | FP4 KV + FP8 query + UE8M0 group scale，利用 CDNA4 的 native scaled-MFMA |
-| 偏置训练信号 | [ReQAT](#ref-reqat) | Trace-Aligned QAT 复访相同 reasoning trace 优先关键决策，Selective Entropy Minimization 强化 low-entropy 位置 |
+| 偏置训练信号 | [ReQAT](#ref-reqat) | Trace-Aligned QAT 沿同一条推理轨迹对齐关键决策，Selective Entropy Minimization 强化 low-entropy 位置的预测置信度 |
 
-`[论文]` [UFP4](#ref-ufp4) 的处理直接改变格式：针对 E2M1 的网格不对称，换成均匀的 4-bit 网格。在 Dense 1.5B、MoE 7.9B、MoE 124B 三个规模上，均匀格式的 BF16-relative loss degradation 低于强 E2M1 基线。
+`[论文]` [UFP4](#ref-ufp4) 直接更换数值格式，用均匀 4-bit 网格替代非对称的 E2M1。在 Dense 1.5B、MoE 7.9B、MoE 124B 三个规模的长程预训练中，均匀格式相对 BF16 的训练 loss 退化（BF16-relative loss degradation）均小于强 E2M1 基线。
 
-`[论文]` [TWLA](#ref-twla) 不改变数值格式，而是重塑数据分布：用 Kronecker 结构的正交旋转将权重旋成三峰分布，配合三值量化；同一个旋转还会在统计意义上减弱激活 outlier，于是激活也能降到 **4-bit**，权重降到 **1.58-bit**。这是训练后量化，不需要重训。
+`[论文]` [TWLA](#ref-twla) 不改动底层编码格式，而是先重塑张量分布：用 Kronecker 结构的正交旋转把权重旋成适合三值量化的三峰分布，同一旋转还在统计意义上摊平激活 outlier，使训练后量化无需重训即可把权重压到 **1.58-bit**、激活降到 **4-bit**。
 
-`[论文]` [UltraQuant](#ref-ultraquant) 的对象是 KV cache，目标是降低长前缀在多轮复用时的内存压力。它给 KV 用 FP4、query 用 FP8、group scale 用 UE8M0，在 AMD CDNA4 上 late-round 的 P50 首 token 延迟降到原来的 **1/3.47**（整体 2.3 倍），相对 FP8 KV 基线吞吐 **1.63 倍**。这组效率结果不能用来证明输出 token 或激活异常值上的共同误差规律。
+`[论文]` [UltraQuant](#ref-ultraquant) 处理的对象是 KV cache，目标是缓解长前缀在多轮复用时的显存驻留压力。它对 KV 用 FP4、query 用 FP8、group scale 用 UE8M0，在 AMD CDNA4 上将多轮后段的 P50 首 token 延迟降至原来的 **1/3.47**（全轮次整体降至 **1/2.3**），输出吞吐提升至 FP8 KV 基线的 **1.63 倍**。这组效率收益不能用来证明输出 token 或激活异常值服从同一误差规律。
 
-`[论文]` [ReQAT](#ref-reqat) 针对 low-entropy token 集中的损伤，将训练信号集中到这些位置：Trace-Aligned QAT 反复在同一条 reasoning trace 上对齐关键的低熵决策，Selective Entropy Minimization 强化这些位置的置信。在同等训练预算下，它恢复并超过了 BF16 微调精度，NVIDIA DGX Spark 上 **3.9 倍**、B200 上 **3.1 倍**吞吐。
+`[论文]` [ReQAT](#ref-reqat) 针对集中在 low-entropy token 上的精度损失，把训练信号向这些位置倾斜：Trace-Aligned QAT 在同一条 reasoning trace 上反复对齐关键的低熵决策，Selective Entropy Minimization 强化这些位置的预测置信度。在同等训练预算下，它恢复并超过了 BF16 微调精度，同时在 NVIDIA DGX Spark 和 B200 上分别达到 **3.9 倍**与 **3.1 倍**吞吐加速。
 
 ## 格式几何本身也是维度
 
-E2M1 可以作为配方的一项选择来检验。[UFP4](#ref-ufp4) 在 4-bit 预算下比较非均匀 E2M1 与均匀格式，关注各数值区间的表示误差及其训练影响。本文采用的是该研究在所测设置上的格式对照，不据此断言均匀网格对任意权重、激活或输出分布都更好。
+4-bit 并不等价于 E2M1，网格几何本身是一个可检验的设计维度。[UFP4](#ref-ufp4) 在相同 4-bit 预算下对比了非均匀 E2M1 与均匀格式在各数值区间的表示误差及训练稳定性；这一对照限于其所测预训练设置，不能外推为均匀网格对任意权重、激活或输出分布都更优。
 
-这条维度不限于训练。`[论文]` [ReSET](#ref-reset) 在推理解码端同样面对 NVFP4 的两个问题：reasoning 精度下降，以及 small-batch 自回归解码没有获得低精度应有的延迟收益。它按 token 级和 step 级 entropy 在线估计每一步的不确定性、自适应调解码温度，再配一个针对 small-M 的 NVFP4 CUDA-core kernel 补足延迟表现。跨 reasoning benchmark 和模型规模，相对 NVFP4 基线精度提升至多约 **2 点**。entropy 在这里再次成为判据：高熵步可以容忍更激进的采样，低熵步需收紧。
+同一套 NVFP4 网格到了推理解码端，也会暴露精度与延迟问题。`[论文]` [ReSET](#ref-reset) 同时面对两处瓶颈：量化后 reasoning 准确率下降，以及小批量（small-batch）自回归解码拿不到低精度应有的延迟收益。它按 token 级和 step 级熵在线估计每一步的不确定性并自适应调节解码温度，再配合面向 small-M 的 NVFP4 CUDA-core kernel 补齐延迟表现。跨多个 reasoning 基准与模型规模，其准确率较 NVFP4 基线最高回升约 **2 个百分点**。熵在这里再次充当分配判据：高熵步可以容忍更宽松的采样，低熵步则需收紧温度。
 
-工业量产规模也在采用这条路线。`[tech report]` [Nemotron 3 Ultra](#ref-nemotron3) 是 550B total / 55B active 的 MoE Hybrid Mamba-Attention，20T token 预训练即用 NVFP4，后训练串 SFT、RL 和多教师在线蒸馏（MOPD），自报相对公开 LLM 约 **6 倍**推理吞吐，checkpoint 和配方已开源。这表明该系统组合采用了低精度预训练与后训练；摘要未提供归因对照，不能单独断言 MOPD 找回了量化损失。
+工业级大模型也在直接采用 NVFP4 预训练。`[tech report]` [Nemotron 3 Ultra](#ref-nemotron3)（总参数 550B、激活参数 55B 的混合 Mamba-Attention MoE）在 20T token 预训练阶段即使用 NVFP4，后训练依次串联 SFT、RL 和多教师在线蒸馏（MOPD），自报推理吞吐约为同类公开 LLM 的 **6 倍**，且已开源权重与训练配方。不过公开摘要未提供归因消融，只能确认低精度预训练与这套后训练管线可以配合落地，不能单独断定量化损失是由 MOPD 追回的。
 
 <a id="四个正交维度"></a>
 
 ## 配方对照：应用阶段、张量、格式与修复方法
 
-`[本文归纳]` 下表用四项信息比较这六个方案。它是阅读已有配方的清单，不声称各项独立、覆盖所有方法，或任意组合都可实现。
+`[本文归纳]` 把六个方案放进同一张表，按应用阶段、量化张量、数值格式与配套方法做横向对照：
 
 | 方案 | 应用阶段 | 量化张量 | 格式 | 修复或效率方法 |
 |---|---|---|---|---|
@@ -144,25 +144,23 @@ E2M1 可以作为配方的一项选择来检验。[UFP4](#ref-ufp4) 在 4-bit �
 | [UltraQuant](#ref-ultraquant) | 推理（KV cache） | KV | 非均匀 FP4 | UE8M0 group scale |
 | [ReSET](#ref-reset) | 推理（解码） | weight+activation | 非均匀 NVFP4 | step-entropy 调温 |
 
-应用阶段说明在哪个环节实施量化；张量列说明哪些数值降精度；格式列说明怎样编码；最后一列说明采用何种修复或加速。预训练的 loss、QAT 的推理准确率和推理侧的延迟不是同一个指标，比较时需要分别看其原实验。
-
-表格中的空组合不自动构成研究方向。格式与硬件、张量分布、训练方式可能互相制约；只有先说明可实现性和要修复的具体问题，才有必要检验新的组合。
+横向对比时需要注意两层边界：一是各阶段汇报的指标不同——预训练看相对 BF16 的 loss 差距，QAT 看下游推理准确率，推理方案看首 token 延迟或解码吞吐，不能脱离原实验直接比数字；二是这四列既未穷尽全部低精度方案，也并非彼此独立，格式选择受硬件指令、张量分布和训练方式共同制约，表中的空白组合只有在明确了硬件可实现性与待修误差后才值得检验。
 
 ## 边界：低精度之外的效率杠杆
 
-`[tech report]` [DeepSeek-V4](#ref-deepseekv4)（DeepSeek-AI，2026）适合作为对照。它是 1.6T total / 49B active 的 MoE，将上下文推到 100 万 token，相对前代单 token 推理 FLOPs 降到 **27%**、KV cache 降到 **10%**。这些效率主要来自 Compressed Sparse Attention、Heavily Compressed Attention 和注意力架构压缩，数值精度在这份报告里是次要项。效率有多种路径，数值格式是其中一个维度，注意力架构压缩是另一个。
+`[tech report]` [DeepSeek-V4](#ref-deepseekv4)（DeepSeek-AI，2026）适合作为边界对照。这个总参数 1.6T、激活参数 49B 的 MoE 模型将上下文推到 100 万 token，单 token 推理 FLOPs 降至前代的 **27%**、KV cache 降至 **10%**。这些效率收益主要来自 Compressed Sparse Attention、Heavily Compressed Attention 等注意力与 KV 架构压缩，数值精度在这份报告里并非主轴。推理提效有多条路径，数值格式只是其中一个杠杆，注意力架构压缩是另一个。
 
-相同维度也能跨域迁移。`[论文]` [Ideogram 4.0 的 fused INT8 GEMM](#ref-int8dit)（Ideogram，Asaria et al. 2026）在图像 diffusion transformer 上做 W8A8，单 GEMM 比 bf16 快 **2.8 到 4.2 倍**，1024px 出图比 FP8 基线快约 **9.5%**，反量化输出与 bf16 余弦相似度 1.0、画质指标无可测退化。LLM 和图像 DiT 不共享架构，但共享「低精度 kernel」这一维度，说明这条主线不限于语言模型。
+低精度 kernel 这一杠杆本身也能跨模态迁移。`[论文]` [Ideogram 4.0 的 fused INT8 GEMM](#ref-int8dit)（Ideogram，Asaria et al. 2026）在消费级 GPU 上对图像 diffusion transformer 做 W8A8，单次 GEMM 比 bf16 快 **2.8 到 4.2 倍**，1024px 出图比 FP8 基线快约 **9.5%**，反量化输出与 bf16 余弦相似度为 1.0，画质指标无可测退化。自回归 LLM 与图像 DiT 的生成过程不同，但底层线性层同样受低精度 GEMM kernel 驱动，说明这条优化主线不限于语言模型。
 
 ## 开放问题
 
-`[本文归纳]` 三个问题仍然开放。
+`[本文归纳]` 现有材料还留下三个待验证的问题：
 
-其一，能否在同一模型与数据上同时测量格式偏置、token 熵和激活异常值，并比较它们对精度损失的独立解释力？现有材料不足以把三者合成一个 sharpness 指标。
+其一，能否在同一模型与数据上联合测量格式舍入偏置、token 熵和激活异常值，比较三者对精度损失的独立解释力？现有实验还不足以把它们归约为单一的“尖锐度”（sharpness）指标。
 
-其二，格式和修复方法怎样相互影响？[UFP4](#ref-ufp4) 的格式与 RHT 配套使用，[TWLA](#ref-twla) 的旋转与量化格式也有联系。这里需要联合消融，不能预设二者正交。
+其二，数值格式与修复算子怎样耦合？[UFP4](#ref-ufp4) 的均匀网格与 RHT 配套生效，[TWLA](#ref-twla) 的正交旋转也是围绕三值权重与低比特激活设计的；两者之间需要联合消融，不能默认彼此正交。
 
-其三，[Nemotron 3 Ultra](#ref-nemotron3) 把低精度预训练和后训练蒸馏放在同一管线。蒸馏改善了哪些任务、其中多少可归因于量化损失的恢复，仍需匹配训练预算的对照；不能仅由两者串联就判断它们修复同一批误差。
+其三，[Nemotron 3 Ultra](#ref-nemotron3) 将低精度预训练和后训练蒸馏串联在同一管线中。蒸馏究竟改善了哪些能力、其中多少可归因于量化损失的恢复，仍需匹配训练预算的消融对照，不能仅凭管线串联就断定后训练修复的正是前端量化引入的那批误差。
 
 ## Reference
 

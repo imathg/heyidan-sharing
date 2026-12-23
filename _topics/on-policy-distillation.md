@@ -1,6 +1,6 @@
 # 在线蒸馏 OPD：抗遗忘、能力合并与训练失效
 
-理解 OPD 的学生采样、OPSD 的特权信息和师生匹配，可以先读 [《OPD 与 OPSD：学生采样、特权信息与抗遗忘边界》](../../briefs/on-policy-distillation/)。它从 OPSD 原论文的双条件策略出发，再比较 current-student refresh 与 initial-student cache、抗遗忘观察、高概率 token 匹配和 loss 下降却没有效果的情形，说明 on-policy rollout 何时是优势、何时会把低匹配 pair 推得更离 teacher。
+理解 OPD 的学生采样、OPSD 的特权信息和师生分布匹配，可以先读 [《OPD 与 OPSD：学生采样、特权信息与抗遗忘边界》](../../briefs/on-policy-distillation/)。它从 OPSD 原论文的双条件策略出发，对比实时刷新轨迹与缓存初始轨迹、语言风格差与短答可达性、FKL/RKL 散度分工以及跨容量蒸馏下原有掌握题目的退化，说明学生自采样何时占优、何时又会把初始重叠度低的组合越推越偏离 teacher。
 
 ## 为领域模型继续叠加能力
 
@@ -8,7 +8,7 @@
 
 ## 区分学生离域、教师偏差与训练控制问题
 
-[《OPD 失效诊断：学生离域、教师偏差与旧轨迹》](../../briefs/opd-training-pathologies/) 适合训练已经运行、但曲线与任务效果脱节时阅读。它先检查 rollout 是否该持续刷新，再把 feedback loop 拆成 signal-to-update 的 conversion 与 update-to-rollout 的 broadcast，区分 student state 覆盖、teacher 差分、learning signal 衰减和算力口径。训练曲线能下降，不代表下一轮 rollout 或端到端 compute 已经变好。
+[《OPD 失效诊断：学生离域、教师偏差与旧轨迹》](../../briefs/opd-training-pathologies/) 适合训练已经跑起来、但损失曲线与下游表现脱节时阅读。它先检查轨迹是否该持续刷新，再把训练闭环拆为“监督转参数更新（conversion）”与“参数更新回传下一轮采样（broadcast）”两步，区分状态覆盖、教师偏差、学习信号衰减与端到端算力口径。训练损失下降，不代表下一轮采样轨迹或同算力收益已经变好。
 
 ## 采样多遍复用、单步目标解耦与多专家跨深度合并
 

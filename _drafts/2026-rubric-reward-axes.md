@@ -7,7 +7,7 @@
 
 一个回答可能满足内容要求，却违反格式要求；一条最终失败的轨迹，也可能包含正确的中间步骤。前者需要按要求评分，后者需要给步骤分配信用。两者都能让训练信号更细，但评分对象不同，不能直接互换。
 
-`[论文]` [Soft-RLVR](#ref-soft) 用原子要求 checklist 形成部分得分，在其指令遵循设置上 IFEval 提升至多 **11.1 分**；[VeriGate](#ref-verigate) 则在 GRPO 的组内轨迹全部取得 0 分时引入步骤监督。`[本文归纳]` 本文比较这两类方法的信号对象、来源、聚合和偏差，不把 rubric 条目等同于某个时间步骤的贡献，也不将跨论文对照当作统一数学证明。
+`[论文]` [Soft-RLVR](#ref-soft) 用原子要求 checklist 形成部分得分，在其指令遵循设置上将 IFEval 提升至多 **11.1 分**；[VeriGate](#ref-verigate) 则在 GRPO 同组轨迹全部取得 0 分时引入步骤监督。`[本文归纳]` 一边细化评判标准，一边细化轨迹归因；把 rubric 条目直接当作单个时间步的贡献，会混淆两类信号的作用边界。
 
 > 正文每条 claim 都带 `[论文]` / `[tech report]` / `[个人实验]` / `[本文归纳]` 四档 tag 之一。tag 体系见 [本站约定](../../meta/#claim-tags)。
 
@@ -17,9 +17,9 @@
 
 ## 回答只满足部分要求时，怎样给训练信号
 
-`[论文]` 数学题的答案核对、代码的测试用例可以提供自动验证信号；但即使能判定最终成功与否，二值奖励也未必足以区分训练中的候选。多要求的指令、开放式写作和教学对话还可能只满足部分要求。[Soft-RLVR](#ref-soft)（Cohere Labs，Dash et al. 2026）将 prompt 转成原子要求的 checklist，逐项判断并给部分得分，让未完全合格的回答之间也能形成差异。
+`[论文]` 数学题的答案核对、代码的测试用例可以提供自动验证信号；但即使能判定最终成功与否，二值奖励也未必足以区分训练中的候选。面对多约束指令、开放式写作或教学对话，模型回答往往只满足其中一部分要求。[Soft-RLVR](#ref-soft)（Cohere Labs，Dash et al. 2026）将 prompt 转成原子要求的 checklist，逐项判断并给部分得分，让未完全合格的回答之间也能拉开差距。
 
-`[论文]` [VeriGate](#ref-verigate)（马里兰大学，Agrawal et al. 2026）处理另一种情况：GRPO 的组内优势依赖采样轨迹之间的得分差异，一组轨迹获得相同 outcome 分时，这部分优势归零。[其方法](https://arxiv.org/html/2605.30451v1#S3.SS1) 只在组内轨迹全部为 0 分时引入步骤监督，不包括全部为 1 分的组。`[本文归纳]` 这里的问题是组内缺少差异，不是“标量”这种表示本身有问题；按要求评分和按步骤监督，最终都可以汇总成标量奖励。
+`[论文]` [VeriGate](#ref-verigate)（马里兰大学，Agrawal et al. 2026）处理另一种情况：GRPO 的组内优势依赖采样轨迹之间的得分差异，当同组轨迹拿到相同的终局（outcome）分时，这部分优势归零。[其方法](https://arxiv.org/html/2605.30451v1#S3.SS1) 只在组内轨迹全部为 0 分时引入步骤监督，不包括全部为 1 分的组。`[本文归纳]` 这里的问题在于组内缺少差异，而不是“标量”这种表示本身有问题；按要求评分和按步骤监督，最终都可以汇总成标量奖励。
 
 <a id="一个分解-两侧失败"></a>
 
@@ -27,34 +27,34 @@
 
 `[本文归纳]` rubric 条目说明输出满足了哪项要求；步骤信用说明某个动作或前缀怎样影响后续回报。一项要求可能依赖多个步骤，一个步骤也可能同时影响多项要求。两者可以在同一训练中组合，但需要另行定义要求与步骤的对应关系；仅有逐项得分，不能恢复每一步的贡献。
 
-`[论文]` [VeriGate](#ref-verigate) 在组内轨迹全部失败时启用过程监督，其他组保留 outcome reward；它累加 Process Reward Model 的后续步骤分，形成 future-cumulated reward，再转成 group-normalized token-level 优势。这里累加的是 PRM 预测分，不是后续真实执行结果。在 MATH 上训练 1.5B 和 7B 的 Qwen2.5-Instruct，并在六个推理基准上评测，平均准确率分别提升约 **20%** 和 **12%**，零梯度失败显著减少。`[论文]` [Soft-RLVR](#ref-soft) 则聚合 checklist 逐项分作为 RL reward。前者补的是步骤监督，后者补的是要求维度的部分得分。
+`[论文]` [VeriGate](#ref-verigate) 在组内轨迹全部失败时启用过程监督，其他组保留 outcome reward；它累加过程奖励模型（Process Reward Model, PRM）对后续步骤的评分，形成 future-cumulated reward，再转成组内归一的 token 级优势。这里累加的是 PRM 预测分，不是后续真实执行结果。在 MATH 上训练 1.5B 和 7B 的 Qwen2.5-Instruct，并在六个推理基准上评测，平均准确率分别提升约 **20%** 和 **12%**，零梯度失败显著减少。`[论文]` [Soft-RLVR](#ref-soft) 则聚合 checklist 逐项分作为 RL reward。前者补的是步骤监督，后者补的是要求维度的部分得分。
 
 > 细化要求有助于判断回答哪里不合格；细化时间步骤有助于定位过程贡献。是否组合，以及怎样组合，要由任务和可取得的证据决定。
 
 ## 切要求，还是切轨迹
 
-`[本文归纳]` 首先区分切分对象。要求维度回答「这个回答好在哪几条」，时间维度回答「这条推理链从哪一步开始变好」。可以同时描述二者，但方法之间的联合效果仍需实验。
+`[本文归纳]` 首先区分切分对象。要求维度回答“这个回答好在哪几条”，时间维度回答“这条推理链从哪一步开始变好”。两类切分并不互斥，但组合使用的联合效果仍需实验验证。
 
 | 切分维度 | 子信号单位 | 代表方法 | 适用条件 |
 |---|---|---|---|
 | 要求空间 | checklist 条目 / criterion | Soft-RLVR、MERIT、Dynamic Rubrics | 要求能拆成可独立判定的原子条目 |
 | 轨迹时间 | step / prefix | VeriGate、PUM | 任务有可监督的中间步骤（长 CoT、多跳搜索、多步 agent） |
 
-`[论文]` [MERIT](#ref-merit)（华东师大，Yang et al. 2026）在审稿人匹配上切要求轴：把 criterion 级的专长匹配转成可扩展的适配度监督，RL 训一个 assessor 识别论文需要的专长维度，reward 由 paper-specific 专长 rubric 引导的 LLM judge 给出，4B 的 assessor 在适配度分类上超过更大的通用模型。`[论文]` [PUM](#ref-pum)（复旦，Zhou et al. 2026）切时间轴：给每个 prefix 一个 utility 分，在 Best-of-N、beam search 和 RL 上都能当 prefix 级监督，候选池越大、搜索预算越高、规则 reward 越稀疏时收益越明显。
+`[论文]` [MERIT](#ref-merit)（华东师大，Yang et al. 2026）在审稿人匹配任务上沿要求轴切分，把细粒度的专长匹配转成可扩展的适配度监督：用 RL 训练一个 4B assessor 识别论文所需的专长维度，奖励由按论文定制的专长 rubric 引导 LLM judge 给出；该 4B 模型在适配度分类上超过了规模更大的通用模型。`[论文]` [PUM](#ref-pum)（复旦，Zhou et al. 2026）则沿时间轴切分，为每个推理前缀（prefix）估计效用分，可同时用作 Best-of-N、beam search 和 RL 的前缀级监督；候选池越大、搜索预算越高、规则奖励越稀疏，收益越明显。
 
 ## rubric 从哪来
 
-`[本文归纳]` 第二个维度是 rubric 的出处：从人手编写，到每条 query 在线生成，再到离线演化为可复用 skill，或训练专门的 rubric 生成器。后两种方式更能摊薄单次推理成本并跨 query 复用，代价是更依赖一次性离线投入。
+`[本文归纳]` 第二个维度是 rubric 的出处：从人工编写，到每条 query 在线生成，再到离线演化为可复用 skill，或训练专门的 rubric 生成器。后两种方式更能摊薄单次推理成本并跨 query 复用，代价是更依赖一次性离线投入。
 
-`[论文]` [Beyond Rubrics](#ref-evalskill)（浙大 + 小红书，Yue et al. 2026）直接比较了前两档：每条 query 在线生成 criteria 会带来推理开销，也容易产生僵硬或与任务不一致的指引；Eval-Skill 改为离线演化可复用的评判 skill，每个 domain 只用 100 个 case 演化两阶段，随后直接注入 judge context，在 RewardBench 2 上给 Qwen3-8B 带来 **+13.44%**、给 DeepSeek-V4-Flash 带来 **+18.51%**。`[论文]` [Dynamic Rubrics](#ref-wang2026) 采用生成器路线：先用免训练的方法在数据集和实例两个粒度自动生成 rubric，再用 meta-judge reward 迭代微调一个 rubric 生成器，微调后的 14B 生成器在 rubric 生成上超过更大的闭源模型。
+`[论文]` [Beyond Rubrics](#ref-evalskill)（浙大 + 小红书，Yue et al. 2026）直接对比了在线生成与可复用 skill 两条路线：每条 query 在线生成评判标准会增加推理开销，也容易产生僵硬或偏离任务意图的指引；Eval-Skill 改为离线演化可复用的评判 skill，每个领域只用 100 个样本做两阶段演化，随后直接注入 judge 上下文，在 RewardBench 2 上给 Qwen3-8B 带来 **+13.44%**、给 DeepSeek-V4-Flash 带来 **+18.51%**。`[论文]` [Dynamic Rubrics](#ref-wang2026) 采用生成器路线：先用免训练方法在数据集和实例两个粒度自动生成 rubric，再用 meta-judge reward 迭代微调一个 rubric 生成器，微调后的 14B 生成器在 rubric 生成质量上超过更大的闭源模型。
 
 <a id="把-item-分数锚在结果上"></a>
 
 ## 区分预测步骤分与实测结果增益
 
-`[本文归纳]` 分数来自模型预测，还是来自后续执行测得的结果，会改变它能支持什么判断。两者都需要可靠性检查；不能仅凭“结果锚定”这个名称，就保证分数不会被操纵。
+`[本文归纳]` 分数来自模型预测，还是来自后续执行测得的结果，决定了它能支撑什么强度的判断。两条路线都需要可靠性检查；不能仅凭“结果锚定”这个名称，就认定分数不会被操纵。
 
-`[论文]` [PUM](#ref-pum) 用一组轻量 student 模型从指定 prefix 继续求解，以实测解题率增益定义 prefix utility。[VeriGate §3.2](https://arxiv.org/html/2605.30451v1#S3.SS2) 则累加后续 PRM 分数，让当前步骤的信用考虑预测的后续质量。前者测量求解结果，后者仍依赖 PRM；不能把 VeriGate 也当作真实结果锚定，再由两者共同推出抗 reward-hacking 的保证。
+`[论文]` [PUM](#ref-pum) 用一组轻量 student 模型从指定 prefix 继续求解，以实测解题率增益定义 prefix utility。[VeriGate §3.2](https://arxiv.org/html/2605.30451v1#S3.SS2) 则累加后续 PRM 分数，让当前步骤的信用纳入对后续步骤质量的预测。前者直接测量求解结果，后者仍依赖 PRM 的预测值；不能把 VeriGate 也归入真实结果锚定，更不能将两者合并当作抗 reward-hacking 的保证。
 
 ## 分解引入的新失败模式
 
@@ -66,18 +66,18 @@
 | policy 自己当 verifier 省掉外部模型 | 自判过宽松导致 reward 通货膨胀，需显式 stabilization | Soft-SVeRL |
 | 自动生成 rubric 去掉人工标注 | 评判标准和被评判模型同源，引入 self-preference 偏差 | ELMES+ |
 
-`[论文]` [Soft-RLVR](#ref-soft) 形式化了这个 trade-off，并给出 checklist 验证何时比 holistic 验证更可靠的条件；它的自验证变体 Soft-SVeRL 让 policy 兼任 verifier，容易因过宽松的自判将分数单调推高，需要显式稳定化以维持训练稳定。`[论文]` [ELMES+](#ref-elmes)（华东师大，Liu et al. 2026）报告 LLM judge 的打分方差远低于人类，但带 judge-specific 偏差，典型是 self-preference；它的 SceneGen 模块让评判标准和测试数据共同演化，用分数分布反推过严、过松或区分度弱的 rubric。`[论文]` [Orch-RM](#ref-orchrm)（Rutgers + Salesforce，Tsang et al. 2026）用多 agent 执行的中间产物构造胜负对训练 Bradley-Terry reward model，自监督、无人工标注，token 效率提升至多 **10 倍**、MAS 测试时扩展准确率提升至多 **8%**，代价同样是标准由模型自生成。
+`[论文]` [Soft-RLVR](#ref-soft) 形式化了这个 trade-off，并给出 checklist 验证何时比 holistic 验证更可靠的条件；它的自验证变体 Soft-SVeRL 让 policy 兼任 verifier，容易因过宽松的自判将分数单调推高，需要显式的稳定化约束来防止训练坍缩。`[论文]` [ELMES+](#ref-elmes)（华东师大，Liu et al. 2026）报告 LLM judge 的打分方差远低于人类，但带有判官自身的系统偏差（如 self-preference）；它的 SceneGen 模块让评判标准和测试数据共同演化，用分数分布反推过严、过松或区分度弱的 rubric。`[论文]` [Orch-RM](#ref-orchrm)（Rutgers + Salesforce，Tsang et al. 2026）用多智能体系统（MAS）执行的中间产物构造胜负对来训练 Bradley-Terry reward model，全程自监督、无需人工标注，在 MAS 测试时扩展中将 token 效率提升至多 **10 倍**、准确率提升至多 **8%**，代价同样是评判标准与生成模型同源。
 
 <a id="五个维度"></a>
 
 ## 选择方法前，先确认信号对象、来源与可靠性
 
-`[本文归纳]` 下表归纳八个方案的比较项目。它用于分辨方法差异，不证明这些项目相互独立或覆盖全部设计。
+`[本文归纳]` 按切分维度、rubric 出处、结果锚定、聚合方式与验证者身份五项设计选择，可以把这八个方案放进同一张表对照：
 
 | 维度 | 取值范围 | 落点示例 |
 |---|---|---|
 | K1 切分维度 | 要求空间 ↔ 轨迹时间 | Soft-RLVR（要求）/ VeriGate（时间） |
-| K2 rubric 出处 | 人手 → 在线 → 可复用 skill → 生成器 | Eval-Skill（可复用）/ Dynamic Rubrics（生成器） |
+| K2 rubric 出处 | 人工 → 在线 → 可复用 skill → 生成器 | Eval-Skill（可复用）/ Dynamic Rubrics（生成器） |
 | K3 item grounding | LLM 主观判 ↔ outcome-grounded | MERIT（主观）/ PUM（结果锚定） |
 | K4 聚合方式 | 平均 partial credit / gate / BT pair / token 优势 | Soft-RLVR / VeriGate / Orch-RM |
 | K5 verifier 身份 | 外部独立 ↔ self-verify | Soft-RLVR（外部）/ Soft-SVeRL（自验） |

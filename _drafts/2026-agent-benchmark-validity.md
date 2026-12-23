@@ -4,37 +4,35 @@
 
 `[本文归纳]` 评测跑完，结果里有一条 `failed`。最直接的读法是“这个 Agent 不会做这道题”，但这条读法要一连串前提同时成立才作数：题目本身得成立，对应的运行轨迹得真的走到要考的那一步，留下的证据得属于当前被测版本，判分的 Judge 得在这类任务上足够可靠。任何一条不成立，`failed` 就只是一个终态标签，不能直接解释成能力缺失。
 
-`[本文归纳]` 总分也是一样。一个通过率，只有在分母里的每道题都有效、每次运行都承载了目标能力、每份证据都属于当前系统、每条判定都可靠时，才是模型或 Agent 系统的效果数。否则它仍是一个数，却没有有效分母。数据问题、运行问题、基础设施问题和判分问题都被同一个标签吞掉了。
+`[本文归纳]` 总分也是一样。一个通过率，只有在分母里的每道题都有效、每次运行都按声明配置实际执行、每份证据都属于当前系统、每条判定都可靠时，才是模型或 Agent 系统的效果数。否则它仍是一个数，却没有有效分母。数据问题、运行问题、基础设施问题和判分问题都被同一个标签吞掉了。
 
 > 文中的标签区分来源报告与作者归纳；适用条件见各条主张。标签说明见 [本站约定](../../meta/#claim-tags)。
 
-`[本文归纳]` 2026 年的七项工作分别研究网络诊断、安全任务、工程建模、科学复现、runtime 评测、Judge 评测和 Skill 评测，却指向同一个问题。要解释一条 `failed`，需要依次回答五个问题：题目是否成立、运行是否走到考点、证据是否属于当前对象、判定是否可靠，以及两个系统的结果是否可比。
-
 ## 1. 题目本身成立吗
 
-`[论文]` 网络诊断是最直观的例子。[FaulT-Bench](#ref-tseng2026)（The University of Sydney，Tseng et al. 2026）把这类 Benchmark 的默认前提翻了过来：过去的任务默认工单描述准确，而且网络里一定有故障。作者构造了 200 个场景，把真实故障、错误报告、错误设备归因和错误故障原因放进同一套评测；其中 72 个错误前提工单又被改写成五种 reporter persona，只改变表达的信心和可核细节，底层网络状态保持不变。
+`[论文]` 网络诊断是最直观的例子。[FaulT-Bench](#ref-tseng2026)（The University of Sydney，Tseng et al. 2026）把这类 Benchmark 的默认前提翻了过来：过去的任务默认工单描述准确，而且网络里一定有故障。作者构造了 200 个场景，把真实故障、错误报告、错误设备归因和错误故障原因放进同一套评测；其中 72 个错误前提工单又被改写成五种报障人设（reporter persona），只改变表述的确定程度和可核查细节，底层网络状态保持不变。
 
 `[论文]` 三类 Agent 在准确工单上接近饱和，面对“网络健康但工单说有故障”的输入时却明显退化：它们会持续探测，直到把一个正常现象解释成故障原因。只含正例的 Benchmark 测到的是“已知有故障时怎样定位”，回答不了“报告本身是否成立”。题目的世界状态缺了一半，分数自然高估真实诊断能力。
 
-`[论文]` 另一类风险出在题目来源：它是否来自可追溯的真实任务。[Pufibara](#ref-wang2026)（TU Dresden，Wang 2026）为 Modelica 工程建模建了 232 道 source-grounded task，覆盖 Model Repair、Model Generation 和 Model Tuning；每道题由 Benchmark 自己的 evaluator 在 Agent loop 之外评分。任务来自可追溯的工程来源，预期物理行为由独立 evaluator 持有：程序编译和仿真成功只证明它可执行，方程和轨迹是否符合题目里的工程约束，由另一层验收判断。
+`[论文]` 另一类风险在于题目本身是否源自可追溯的真实任务。[Pufibara](#ref-wang2026)（TU Dresden，Wang 2026）为 Modelica 工程建模构建了 232 道有据可查的任务（source-grounded task），覆盖 Model Repair、Model Generation 和 Model Tuning，并由 Benchmark 自带的 evaluator 在 Agent loop 之外独立评分。程序能编译、能跑通仿真只说明模型可执行；方程和轨迹是否符合工程约束，则由独立 evaluator 所掌握的预期物理行为标准另行判定。
 
-`[本文归纳]` 评测结果的解释取决于题目本身。输入描述未必等同于底层世界，信息不足时目标结论可能无解，验收条件也可能偏离测量意图。任一情况没有被排除，失败都不能先记在模型头上。
+`[本文归纳]` 评测结果的解释首先受题目本身约束：输入描述未必反映真实环境状态，信息不足时目标结论可能原本无解，验收条件也可能偏离测量意图。只要其中任一情况尚未排除，失败就不能先记在模型头上。
 
 ## 2. 运行走到考点了吗
 
-`[论文]` 题目成立，运行也可能根本没走到要考的那一步。[Beyond End-to-End Success](#ref-shao2026)（University of California, Davis / Rochester Institute of Technology，Shao et al. 2026）研究的长程安全任务要求 Agent 先发现一段状态，经过若干步骤后再复用它。如果 Agent 从头到尾没观察到这段状态，最终失败不能证明它缺少状态复用能力，因为能力从未进入可行使的区间。
+`[论文]` 题目成立，运行也可能根本没走到要考的那一步。[Beyond End-to-End Success](#ref-shao2026)（University of California, Davis / Rochester Institute of Technology，Shao et al. 2026）研究的长程安全任务要求 Agent 先发现一段状态，经过若干步骤后再复用它。如果 Agent 从头到尾没观察到这段状态，最终失败并不能证明它缺少状态复用能力，因为运行从未到达需要调用该能力的节点。
 
 `[论文]` 论文用 checkpoint 标出 capability exposure：轨迹第一次取得目标能力所需信息的时刻。预注册的 92-seed 实验里，针对协议歧义的 guidance 把 Gemini 2.5 Flash 的状态观察率从 65.5% 提到 95.4%；换到 Gemini 3.7 Flash 后，同一干预的效果方向反转，状态观察也不再稳定预测终局完成。故障位置会随模型版本移动，旧模型上的上游诊断不能自动解释新模型。
 
-`[本文归纳]` exposure 把两种失败分开：“没有走到考点”和“走到考点后做错”。前者仍影响端到端可靠性，但属于任务入口、工具发现、状态取得或前序策略；后者才直接提供目标能力的证据。报告可以同时保留整体成功率和 exposure 条件下的成功率，但不能用后者替换前者，也不能让前者独自承担能力结论。
+`[本文归纳]` exposure 把两种失败分开：“没有走到考点”和“走到考点后做错”。前者仍影响端到端可靠性，但问题出在任务入口、工具发现、状态获取或前序策略；后者才直接提供目标能力的证据。报告可以同时保留整体成功率和 exposure 条件下的成功率，但不能用后者替换前者，也不能让前者独自承担能力结论。
 
 ## 3. 证据属于当前被测对象吗
 
-`[论文]` 即使运行走到了考点，“被测对象到底是什么”也要先说清楚。[ClawProBench](#ref-xiao2026)（The Chinese University of Hong Kong，Xiao 2026）把评测对象从 model 改成“声明的 model + runtime configuration”：102 个 full-profile 场景同时覆盖 workspace 与八类 runtime-native surface，另有 68 个冻结场景作为 holdout；执行 trace 里保留 correctness、process quality、efficiency、safety gate 和 execution status。结果上，runtime-native 场景平均 0.5238，workspace-live 场景为 0.6415；holdout 的 pass@k-any 是 0.6638，严格要求三次都通过时只有 0.2890。
+`[论文]` 即使运行走到了考点，“被测对象到底是什么”也要先说清楚。[ClawProBench](#ref-xiao2026)（The Chinese University of Hong Kong，Xiao 2026）把评测对象从单纯的 model 改成“声明的 model + runtime configuration”：102 个 full-profile 场景同时覆盖 workspace 与八类 runtime-native surface，另有 68 个冻结场景作为 holdout；执行 trace 里保留 correctness、process quality、efficiency、safety gate 和 execution status。结果显示，runtime-native 场景平均得分为 0.5238，workspace-live 场景为 0.6415；holdout 的 pass@k-any 为 0.6638，严格要求三次全部通过时则只有 0.2890。
 
 `[本文归纳]` 同一个模型，如果换了 runtime release、tool catalog、turn renderer、state owner 或 retry policy，测量对象就已经变了。只记录 model name，会把 harness 差异算进模型能力；只记录最终答案，又会漏掉错误 surface、越权动作、无证据重试和偶然通过。
 
-`[论文]` 被测对象明确之后，证据还要绑到具体版本。Pufibara 还暴露了一类更隐蔽的运行错误：多轮修改中，Agent 可能拿旧 candidate 的仿真结果证明新 candidate。两份文件都来自同一任务，结果也确实成功执行，问题在于证据与被评对象没有绑定。Pufibara 把 execution / simulation evidence 绑定到生成它的 candidate revision，并把 submission 设为显式动作，Benchmark 才知道哪一版正式进入判分。
+`[论文]` 被测对象明确之后，证据还要绑到具体版本。Pufibara 还暴露了一类更隐蔽的运行错误：多轮修改中，Agent 可能拿旧 candidate 的仿真结果证明新 candidate。两份文件都来自同一任务，仿真也确实成功跑完，问题在于证据与被评对象没有绑定。Pufibara 把 execution / simulation evidence 绑定到生成它的 candidate revision，并把 submission 设为显式动作，Benchmark 才知道哪一版正式进入判分。
 
 `[论文]` 绑定还有语义一层。[ABE-Ralph](#ref-yu2026)（Zhejiang University / Zhejiang Lab，Yu et al. 2026）发现，科学实验里的 Agent 可以静默缩小 dataset 或训练预算，用 lookup / oracle 替代失败的学习组件，或者在方法优势尚未出现的小规模设置上得出结论。代码照样 exit 0，metrics 也可能很像论文，实验却已经没有在测原 claim。
 
@@ -46,15 +44,15 @@
 
 `[论文]` 证据齐了，还要判得准。[AgentJudgeBench](#ref-verma2026)（ServiceNow AI，Verma et al. 2026）专门测试 Judge 在 agentic tool-calling workflow DAG 上的可靠性：3,808 个实例覆盖六种 DAG topology 和三档难度，五个 generator 与六个 Judge 分别在有 / 无 ground truth 的条件下配对评测。任务越难，Judge alignment 越低；没有 ground truth 时，下降速度是有 ground truth 的 1.5 倍。
 
-`[论文]` hard query 且无 ground truth 时，六个 Judge 收敛在 77–82% 的窄区间，扩大模型规模没有离开这一区间。Chain-of-thought 和 temperature 基本无效，structured rubric 最多提高 6.5 个百分点，却没有在所有 judge-generator pair 上稳定泛化。向 Judge 展示 ground truth 也并非单向增益：GPT-5.4 和 Gemini-2.5-Pro 分别下降 1.5 与 3.9 个百分点，论文将其解释为 over-anchoring 的一致证据。
+`[论文]` hard query 且无 ground truth 时，六个 Judge 收敛在 77–82% 的窄区间，单纯扩大模型规模也未能突破这一区间。Chain-of-thought 和 temperature 基本无效，structured rubric 最多提高 6.5 个百分点，却没有在所有 judge-generator pair 上稳定泛化。向 Judge 展示 ground truth 也并非单向增益：GPT-5.4 和 Gemini-2.5-Pro 分别下降 1.5 与 3.9 个百分点，论文认为这与过度锚定（over-anchoring）参考答案的解释一致。
 
 `[本文归纳]` 所以判分不能只记录“用了哪个大模型”。它还要绑定任务难度、ground-truth 可见性、rubric、prompt、generator 分布与 programmatic reference。如果当前证据不足以支持稳定判定，正确状态是 `indeterminate`；把它强压成 pass / fail，只会把 Judge 的不确定性转嫁给被评 Agent。
 
 ## 5. 两个系统的分数能比吗
 
-`[论文]` 单系统的结果能解释之后，才谈得上对比。[ACES](#ref-kevin2026)（NVIDIA，Kevin et al. 2026）对 58 个 production Skill 做有 / 无 Skill 的 paired live trial：每对运行固定 task、model、sandbox、harness、workspace 和 scorer，轨迹统一成 Agent Trajectory Interchange Format（ATIF），再计算 Skill Lift。947 个配对 case 的 mean composite lift 为 0.2134，95% CI 为 [0.1967, 0.2301]；72.8% 的 case 为正。
+`[论文]` 单系统的结果能解释之后，才谈得上对比。[ACES](#ref-kevin2026)（NVIDIA，Kevin et al. 2026）对 58 个 production Skill 做有 / 无 Skill 的 paired live trial：每对运行固定 task、model、sandbox、harness、workspace 和 scorer，轨迹统一成 Agent Trajectory Interchange Format（ATIF），再计算 Skill Lift。947 个配对 case 的 mean composite lift 为 0.2134，95% CI 为 [0.1967, 0.2301]；72.8% 的 case 取得正向增益。
 
-`[论文]` 同一研究也划出了静态 gate 的边界：Skill 的 structural score 与 LLM-judge score 的 Spearman 相关只有 0.14；最大的 process gain 出现在 Skill execution、behavior check 和 efficiency，这些对象不运行就看不到。静态扫描适合发现文档与安全问题，live paired trial 才回答这个能力包在当前 runtime 里增加了什么。
+`[论文]` 同一研究也划出了静态 gate 的边界：Skill 的 structural score 与 LLM-judge score 的 Spearman 相关只有 0.14；最大的过程收益出现在 Skill execution、behavior check 和 efficiency 上，这些维度不实际运行就观测不到。静态扫描适合发现文档与安全问题，live paired trial 才回答这个能力包在当前 runtime 里增加了什么。
 
 `[本文归纳]` 对比的最小单位因此是“同一道有效题 + 两侧都完成的运行绑定 + 两侧都可判定的结果”。只有这部分交集能承担差异归因；单侧 compile blocked、run error、evidence missing 或 Judge indeterminate 都属于限制项，不进入胜负统计。
 
@@ -69,7 +67,7 @@
 | 执行终态 | 物理执行是否有确定终态 | 没跑成或运行报错 |
 | 证据完整 | trace 与结果是否绑定当前 candidate 和 claim | 当前结果缺少可核证据 |
 | 判定可决 | 当前 Judge 合同能否稳定给出判定 | 判分不确定性 |
-| 能力暴露（诊断维度） | 运行是否已经到达目标能力可行使的位置 | 考点前的上游失败 |
+| 能力暴露（诊断维度） | 运行是否已经到达需要调用目标能力的节点 | 考点前的上游失败 |
 
 `[本文归纳]` 单系统报告里，分母由表中前五类条件共同确定；能力暴露单独用于区分端到端可靠性与目标能力表现。双系统对比还要取两边有效分母的交集。这个交集可能比原始题量小很多，所以报告必须同时列出各类排除的数量。缺少这些数量时，留下的可能只是容易题，报告却仍沿用全量覆盖的语气。
 
