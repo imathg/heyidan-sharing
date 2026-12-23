@@ -304,6 +304,15 @@ h1.brief-title {
 }
 
 /* ---------- Tables ---------- */
+.body .table-wrap {
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  margin: 16px 0 20px;
+  max-width: 100%;
+}
+.body .table-wrap table {
+  margin: 0;
+}
 .body table {
   width: 100%;
   border-collapse: collapse;
@@ -431,7 +440,26 @@ footer.brief-foot a:hover { color: var(--text); }
   .body h2 { font-size: 18px; padding-left: 0; }
   .body h2::before { display: none; }
   .body table { font-size: 12.5px; }
+  .body th, .body td { padding: 7px 9px; }
+  .body td code, .body th code { white-space: normal; word-break: break-word; }
 }
+</style>
+<link rel="stylesheet" href="../../assets/katex/katex.min.css">
+<style>
+.body .katex { font-size: 1.04em; color: var(--text); }
+.body td .katex, .body th .katex { font-size: 0.96em; }
+.body .math-block {
+  margin: 16px 0;
+  padding: 10px 14px;
+  background: rgba(19, 25, 34, 0.72);
+  border: 1px solid var(--border-soft);
+  border-left: 2px solid var(--accent-deep);
+  border-radius: 3px;
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+.body .math-block .katex-display { margin: 0; }
+.body .math-block .katex { font-size: 1.06em; }
 </style>
 </head>
 <body>
@@ -487,13 +515,13 @@ footer.brief-foot a:hover { color: var(--text); }
   <article class="body" id="brief-body">
 <!-- domain: agentic-rl -->
 <!-- edition_date: 2026-05-27 -->
-<p><span class="claim claim-paper">论文</span> <a href="#ref-opsd2026">OPSD 原论文</a>（Zhao et al. 2026）提供了一个比“自己教自己”更精确的起点：student 只看问题并生成轨迹，teacher 在同一条 student prefix 上多看一份已验证参考答案，再把全词表分布作为密集监督。两者从同一模型出发，但论文实验中的 teacher 固定在初始策略，只有 student 更新；因此，它不是训练过程中始终共享参数的单模型自训练。</p>
-<p><span class="claim claim-tech">tech report</span> <a href="#ref-deepseek-v4">DeepSeek-V4</a> 与 <a href="#ref-mimo">MiMo-V2-Flash</a> 又把 OPD 用于多个 specialist 的能力合并；<span class="claim claim-paper">论文</span> <a href="#ref-sdar">SDAR</a> 则把带 privileged skill 的 OPSD 接到 agent RL 上。<span class="claim claim-self">本文归纳</span> 这些材料共同说明 rollout 从哪一版 student 来、teacher 多看什么信息、每个 state 监督多少 token、采用哪类散度，都是相互耦合的设计变量。本文按这四个变量拆解现有方法，并结合多模态报告、多跳 RAG 与数学/代码对照实验，给出特权风格差、答案可达性、散度梯度景观与已会能力退化的实测边界：student rollout 本身既可能被持续刷新推离 teacher，也可能在强风格差、非答案负权重和 reverse-KL 零强迫下失真；现有证据支持按条件选择采样来源、散度与监督对象，而非把 OPD、OPSD 或任一种散度当成默认解。</p>
+<p><span class="claim claim-paper">论文</span> <a href="#ref-opsd2026">OPSD 原论文</a>（Zhao et al. 2026）把“自己教自己”拆成了更准确的双条件结构：student 只看问题并生成轨迹，teacher 在同一条 student 前缀上多看一份已验证的参考答案，并输出全词表分布作为密集监督信号。两者从同一初始模型出发，但论文实验将 teacher 固定在初始参数、只更新 student，因此并非单模型在训练全程共享参数的自训练。</p>
+<p><span class="claim claim-tech">tech report</span> <a href="#ref-deepseek-v4">DeepSeek-V4</a> 与 <a href="#ref-mimo">MiMo-V2-Flash</a> 进一步用 OPD 合并多个领域专家的能力，<span class="claim claim-paper">论文</span> <a href="#ref-sdar">SDAR</a> 则把挂载特权技能检索的 OPSD 接入 Agent RL。<span class="claim claim-self">本文归纳</span> 对比这些工作可以看到，轨迹从哪一版 student 采样、teacher 额外看什么信息、每个状态监督多少 token、选用哪种散度，四者彼此耦合：持续从更新后的 student 采样，虽能覆盖当前访问状态，却可能把初始重叠度低的组合越推越偏离 teacher；teacher 看到的额外信息若伴随强烈的语言风格差异、负权重集中落在答案外的解释文本上，或遇到 reverse-KL 在低概率区的梯度消失，监督反而会拉低下游表现。采样来源、散度方向与监督范围需要按师生初始分布和验证信号联合选型，不能把 OPD、OPSD 或某一种散度当成默认方案。</p>
 <blockquote>
 <p>正文每条 claim 都带 <code>[论文]</code> / <code>[tech report]</code> / <code>[个人实验]</code> / <code>[本文归纳]</code> 四档 tag 之一。tag 体系见 <a href="../../meta/#claim-tags">本站约定</a>。</p>
 </blockquote>
 <h2 id="opsd-的核心不是“同一个模型”-而是同一条轨迹上的信息差">OPSD 的核心不是“同一个模型”，而是同一条轨迹上的信息差</h2>
-<p><span class="claim claim-paper">论文</span> <a href="#ref-opsd2026">Self-Distilled Reasoner</a> 把同一个初始 LLM 实例化为两种条件策略。student 负责探索，teacher 负责在额外信息条件下评估；训练梯度只流经 student。</p>
+<p><span class="claim claim-paper">论文</span> <a href="#ref-opsd2026">Self-Distilled Reasoner</a> 把同一个初始 LLM 实例化为两种条件策略：student 负责探索生成，teacher 负责在给定参考答案的条件下逐位置评估，训练梯度只流经 student。</p>
 <table>
 <thead>
 <tr>
@@ -506,68 +534,68 @@ footer.brief-foot a:hover { color: var(--text); }
 <tbody>
 <tr>
 <td>student</td>
-<td>问题 <code>x</code></td>
+<td>问题 <span class="katex"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.4306em;"></span><span class="mord mathnormal">x</span></span></span></span></td>
 <td>持续更新</td>
-<td>生成 on-policy rollout</td>
+<td>生成 on-policy 轨迹</td>
 </tr>
 <tr>
 <td>teacher</td>
-<td>问题 <code>x</code> + 已验证参考 <code>y*</code></td>
-<td>论文实验中固定为初始策略</td>
-<td>对同一条 student prefix 给出 token 分布</td>
+<td>问题 <span class="katex"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.4306em;"></span><span class="mord mathnormal">x</span></span></span></span> + 已验证参考答案 <span class="katex"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.8831em;vertical-align:-0.1944em;"></span><span class="mord"><span class="mord mathnormal" style="margin-right:0.03588em;">y</span><span class="msupsub"><span class="vlist-t"><span class="vlist-r"><span class="vlist" style="height:0.6887em;"><span style="top:-3.063em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="sizing reset-size6 size3 mtight"><span class="mbin mtight">∗</span></span></span></span></span></span></span></span></span></span></span></td>
+<td>论文实验中固定为初始参数</td>
+<td>在同一条 student 前缀上给出下一 token 分布</td>
 </tr>
 </tbody>
 </table>
-<p>这项设计把“会不会探索到有用 prefix”和“在这个 prefix 上能不能给出更好的下一 token 分布”分开。<span class="claim claim-paper">论文</span> 在 Qwen3-1.7B 的 AIME24、AIME25、HMMT25 三项 Avg@12 上，论文报告 base 为 <strong>37.1</strong>、GRPO 为 <strong>37.7</strong>、OPSD 为 <strong>43.4</strong>；其效率对照使用每题 1 条 1,024-token OPSD rollout，而 GRPO baseline 使用每题 8 条、每条最多 16k token 的 rollout，并报告 OPSD 在 100 steps 内收敛。这个对照只说明论文设置下的样本与 token 效率，不能外推成通用算力倍率。</p>
-<p><span class="claim claim-paper">论文</span> 原论文的消融也说明 OPSD 不是只把参考答案塞进 prompt 就结束了：在其 Qwen3-1.7B AIME25 对照中，forward KL 优于 reverse KL 和 JSD；style token 的巨大 divergence 会压过数学 token 信号，因此需要 pointwise clipping；Qwen3-4B 对照中，full-vocabulary distillation 优于 sampled-token；把 rollout 从 1,024 延长到 4,096 token 也没有稳定增益。换言之，特权信息能制造密集监督，但信号怎样加权、teacher 是否固定、监督覆盖到哪些 token，仍然决定它是否可学。更完整的失效分析见<a href="../opd-training-pathologies/">《OPD 失效诊断》</a>。</p>
+<p>这种拆法把“能否探索到有用前缀”和“在该前缀上能否给出更优的下一 token 分布”分离开来。<span class="claim claim-paper">论文</span> 在 <code>Qwen3-1.7B</code> 的 AIME24、AIME25、HMMT25 三项 <code>Avg@12</code> 上，原论文报告 base 为 <strong>37.1</strong>、GRPO 为 <strong>37.7</strong>、OPSD 达 <strong>43.4</strong>；效率对照中，OPSD 每题仅采样 1 条 1,024-token 轨迹并在 100 步内收敛，而 GRPO 基线每题采样 8 条、单条最长 16k token。由于两组生成预算与采样配置不同，该对照反映的是论文设定下的样本与 token 效率，不能直接折算为通用算力倍率。</p>
+<p><span class="claim claim-paper">论文</span> 原论文的消融实验也表明，OPSD 并不是把参考答案塞进 prompt 就能生效：在 <code>Qwen3-1.7B</code> 的 AIME25 对照中，forward KL 优于 reverse KL 与 JSD；表面风格词上的巨大散度会淹没关键数学 token 的信号，必须做逐位置裁剪（pointwise clipping）；在 <code>Qwen3-4B</code> 对照中，全词表蒸馏优于仅监督采样 token；把轨迹从 1,024 延长到 4,096 token 也没有稳定收益。换言之，特权信息能制造密集监督，但梯度如何限幅、teacher 是否固定、监督覆盖多少词表，仍直接决定信号能否被学生吸收。更完整的闭环失稳分析见<a href="../opd-training-pathologies/">《OPD 失效诊断》</a>。</p>
 <h2 id="特权信号什么时候才算有效监督-风格差与序列可达性">特权信号什么时候才算有效监督：风格差与序列可达性</h2>
-<p><span class="claim claim-paper">论文</span> OPSD 在数学推理里用 pointwise clipping 压过表面风格词的噪声，但 <a href="#ref-wan2026">AdaOPD</a>（Cornell / Weill Cornell Medicine，Wan et al. 2026）证明，在多模态领域蒸馏中，语言风格差可以直接把整条训练压垮。当把胸部 X 光报告专家 <code>UniRG-CXR-8B</code> 蒸馏到通用小模型 <code>Qwen3-VL-2B-Instruct</code> 时，标准 OPD 在几步内退化为重复复读，MIMIC-CXR（3 seeds）的 <code>1/RadCliQ</code> 跌至 <strong>0.726</strong>（截断率 <code>22.4%</code>，4B 学生更是达到 <code>66.9%</code> 截断率），反而落后于 Offline KD（<code>0.841</code>）；而蒸馏语言风格更接近的推理 VQA 教师 <code>MediX-R1-8B</code> 时却不会崩塌。</p>
-<p>作者在同一条 student prefix 上额外做了一次<strong>不给图像</strong>的 teacher 前向传播，把 token penalty 拆为视觉证据贡献 <code>e</code> 与残余语言风格差 <code>g</code>：报告教师在新词上的平均风格差高达 <strong>3.05 nats/token</strong>（视觉证据贡献 <code>-0.44</code>），而重复 4-gram 的风格惩罚只有 <code>+0.30 nats/token</code>。结果模型只要原地复读就能压低 OPD loss，造成“数值降、报告毁”。<span class="claim claim-paper">论文</span> <a href="#ref-wan2026">AdaOPD</a> 据此按实测风格差动态混合 teacher 输出上的 SFT 与 OPD：当差距高于阈值（2B 设为 <code>τ=1</code>、4B 为 <code>τ=0</code>）时提高 SFT 权重拉齐语言形式，差距收敛后平滑退回纯 OPD。在 <code>Qwen3-VL-2B</code>（3 seeds）下，AdaOPD 在 MIMIC-CXR 与 IU X-ray 上分别达到 <strong>0.931</strong> 与 <strong>1.950</strong> 的 <code>1/RadCliQ</code>，在双教师和继续给 VQA 学生加挂报告能力时也能保住 VQA 精度（PMC-VQA <code>49.5%</code> / <code>49.8%</code>）。不过该方法要求师生共享 tokenizer，且阈值仍需按模型规模验证。</p>
-<p><span class="claim claim-paper">论文</span> 在有明确证据输入的文本推理里，问题同样不只是“风格”。<a href="#ref-huang2026">Huang et al.</a>（中科院自动化所 + UCAS，2026）在多跳 RAG（HotpotQA、2WikiMultiHopQA、MuSiQue）中对照“仅给答案”与“金标证据+答案”两种 privileged teacher：加入金标证据后，teacher 在 782 条配对轨迹上挑选正确答案的准确率确实升至 <strong>60.36%</strong>（随机挑选 <code>56.14%</code>，<code>+4.22 pp</code>），但在完全同学生（<code>Qwen3-14B</code> LoRA）、同检索文档与同预算下，3-seed 完整开发集的 HotpotQA F1 反而下降 <strong>2.05 个点</strong>（<code>69.33% -&gt; 67.28%</code>）；单 seed 跨家族对照的 <code>Llama-3.2-3B</code> 在 MuSiQue 上也掉 <code>5.88 F1</code>。</p>
-<p>原因在于<strong>特权判断改善 ≠ 被更新的 student token 收到正确梯度</strong>，中间隔着三道断点：</p>
+<p><span class="claim claim-paper">论文</span> OPSD 在数学推理里靠逐位置裁剪压住了表面风格词的噪声，但 <a href="#ref-wan2026">AdaOPD</a>（Cornell / Weill Cornell Medicine，Wan et al. 2026）证明，在多模态领域蒸馏中，语言风格差异足以在几步内拖垮整轮训练。将胸部 X 光报告专家 <code>UniRG-CXR-8B</code> 蒸馏到通用小模型 <code>Qwen3-VL-2B-Instruct</code> 时，标准 OPD 迅速退化为原地复读：MIMIC-CXR（3 个随机种子）的 <span class="katex"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:1em;vertical-align:-0.25em;"></span><span class="mord">1/</span><span class="mord"><span class="mord mathrm">RadCliQ</span></span></span></span></span> 跌至 <strong>0.726</strong>（截断率 22.4%，4B 学生截断率更达 66.9%），反而不如离线知识蒸馏（0.841）；换成语言风格接近学生的推理 VQA 教师 <code>MediX-R1-8B</code> 时则不会崩塌。</p>
+<p>作者在同一条 student 前缀上额外做了一次<strong>隐去图像输入</strong>的 teacher 前向传播，把每个 token 的惩罚拆解为视觉证据贡献 <span class="katex"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.4306em;"></span><span class="mord mathnormal">e</span></span></span></span> 与残余语言风格差 <span class="katex"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.625em;vertical-align:-0.1944em;"></span><span class="mord mathnormal" style="margin-right:0.03588em;">g</span></span></span></span>：报告教师在新生成词上的平均风格差高达 <strong>3.05 nats/token</strong>（视觉证据贡献为 <span class="katex"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.7278em;vertical-align:-0.0833em;"></span><span class="mord">−</span><span class="mord">0.44</span></span></span></span>），而对重复 4-gram 的风格惩罚只有 <span class="katex"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:1em;vertical-align:-0.25em;"></span><span class="mord">+</span><span class="mord">0.30</span><span class="mord text"><span class="mord"> nats/token</span></span></span></span></span>。于是模型只要原地重复上文就能大幅压低 OPD loss，导致训练损失持续下降、生成的报告却彻底崩坏。<span class="claim claim-paper">论文</span> <a href="#ref-wan2026">AdaOPD</a> 据此按无图前向测得的风格差，动态混合 teacher 输出上的 SFT 与 OPD：当风格差高于阈值（2B 设 <span class="katex"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.4306em;"></span><span class="mord mathnormal" style="margin-right:0.1132em;">τ</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:0.6444em;"></span><span class="mord">1</span></span></span></span>，4B 设 <span class="katex"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.4306em;"></span><span class="mord mathnormal" style="margin-right:0.1132em;">τ</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:0.6444em;"></span><span class="mord">0</span></span></span></span>）时提高 SFT 权重先拉齐表述形式，差距收敛后再平滑退回纯 OPD。在 <code>Qwen3-VL-2B</code>（3 个随机种子）下，AdaOPD 在 MIMIC-CXR 与 IU X-ray 上的 <span class="katex"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:1em;vertical-align:-0.25em;"></span><span class="mord">1/</span><span class="mord"><span class="mord mathrm">RadCliQ</span></span></span></span></span> 分别达到 <strong>0.931</strong> 与 <strong>1.950</strong>；在双教师蒸馏或给 VQA 学生增量补充报告能力时，也能保住原有 VQA 准确率（PMC-VQA 49.5% / 49.8%）。该方法要求师生共享 tokenizer，且阈值 <span class="katex"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.4306em;"></span><span class="mord mathnormal" style="margin-right:0.1132em;">τ</span></span></span></span> 仍需按模型规模重新标定。</p>
+<p><span class="claim claim-paper">论文</span> 即使在文本证据明确的推理任务里，阻碍特权监督生效的也不只是表面文风。<a href="#ref-huang2026">Huang et al.</a>（中科院自动化所、国科大，2026）在多跳 RAG（HotpotQA、2WikiMultiHopQA、MuSiQue）中对比了“仅给答案”与“金标证据 + 答案”两种特权 teacher：加入金标证据后，teacher 在 782 组配对轨迹中挑出正确答案的准确率确实升至 <strong>60.36%</strong>（随机挑选为 56.14%，高出 4.22 个百分点）；但固定同一学生模型（<code>Qwen3-14B</code> LoRA）、同一批检索文档和训练预算后，HotpotQA 完整开发集（3 个随机种子均值）的 F1 反而下降 <strong>2.05 个点</strong>（<span class="katex"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.8056em;vertical-align:-0.0556em;"></span><span class="mord">69.33%</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">→</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:0.8056em;vertical-align:-0.0556em;"></span><span class="mord">67.28%</span></span></span></span>），跨家族的 <code>Llama-3.2-3B</code>（单种子）在 MuSiQue 上也下降了 5.88 个点。</p>
+<p>问题出在<strong>特权教师挑得更准，不等于学生采样到的 token 能收到正向梯度</strong>，两者之间隔着三道损耗：</p>
 <table>
 <thead>
 <tr>
-<th>断点维度</th>
+<th>损耗环节</th>
 <th>论文实测现象（HotpotQA / 多跳 RAG）</th>
-<th>对 OPD 监督的直接含义</th>
+<th>对 OPD 监督的直接影响</th>
 </tr>
 </thead>
 <tbody>
 <tr>
-<td>Reachability（可达性）</td>
-<td>仅采样 32 token 时金标答案出现率只有 <code>69.3%</code>，拉长到 128 token 升至 <code>81.1%</code></td>
-<td>学生自己采不到有效答案路径时，特权 teacher 再准也只能对着错误轨迹评分</td>
+<td>Reachability（答案可达性）</td>
+<td>仅采样 32 token 时金标答案出现率为 69.3%，延长到 128 token 升至 81.1%</td>
+<td>学生自己采不到包含答案的路径时，特权 teacher 再准也只能在错误轨迹上打分</td>
 </tr>
 <tr>
-<td>Projection（短答投影）</td>
-<td>128 token rollout 里虽有答案片段，能抽成精确短答的只占 <strong>47.3%</strong></td>
-<td>长解释与目标答案形态错位，监督难聚焦到关键判别片段</td>
+<td>Projection（短答可抽取性）</td>
+<td>128-token 轨迹即使包含答案线索，能抽取成精确短答的仅占 <strong>47.3%</strong></td>
+<td>冗长解释与目标短答形态错位，监督信号难以聚焦到关键判别词</td>
 </tr>
 <tr>
-<td>Compatibility（信用兼容）</td>
-<td>在 472 条被 teacher 挑中的正确轨迹上，<strong>57.63%</strong> 的答案 span 和 <strong>78.18%</strong> 的整条轨迹净权重为负，其中 <strong>89.42%</strong> 负权重落在答案之外的解释文本</td>
-<td>整句对、但解释用词偏离 teacher 风格，导致 OPD 反而惩罚正确答案</td>
+<td>Compatibility（梯度方向兼容）</td>
+<td>在 teacher 挑中的 472 条正确轨迹里，<strong>57.63%</strong> 的答案片段和 <strong>78.18%</strong> 的整条轨迹净权重为负，且 <strong>89.42%</strong> 的负权重落在答案之外的解释文本上</td>
+<td>最终答案虽对，但解释措辞偏离 teacher 习惯，导致 OPD 总体上仍在惩罚正确轨迹</td>
 </tr>
 </tbody>
 </table>
-<p><span class="claim claim-paper">论文</span> 当作者让 OPD 与 SFT 在完全相同的标准短答序列上算梯度时，四套数据集 36–37/37 层的层间梯度一致差立刻收窄 <strong>93.8%–99.3%</strong>；单纯对 reward 做标准化/中心化调尺（reward rescaling）无法逆转答案-only 与全证据 teacher 的排序。在 Qwen 检索对照下，对应的干预 <code>ASA-OPD</code> 通过抽取短答并保留双教师一致支持 token，在 HotpotQA、2Wiki、MuSiQue 上分别比同更新比例随机门控高出 <code>14.21</code>、<code>14.62</code>、<code>7.37</code> F1，但在短答案封闭集 QASC 上反而低 <code>1.65</code> F1。需要注意的是，<code>ASA-OPD</code> 改变了实际评分序列，且抽取失败时会回退到参考答案做有监督训练，仍只验证于抽取式多跳问答而非开放长生成。</p>
-<p><span class="claim claim-self">本文归纳</span> 两项工作共同收敛出一个边界：teacher 看到的额外信息，只有穿过语言形式、序列可达性与关键 token 信用兼容这三层过滤后，才能转成学生可用梯度；信息更多但与学生表达载体不兼容时，privileged teacher 在原生 student rollout 上的净效果可以是负的。</p>
+<p><span class="claim claim-paper">论文</span> 当作者改让 OPD 与 SFT 在同一段标准短答序列上计算梯度时，四套数据集中全部 37 层里有 36 至 37 层的梯度方向差异收窄了 <strong>93.8%–99.3%</strong>；而单纯对奖励做标准化或中心化缩放（reward rescaling），无法扭转“金标证据 + 答案”教师弱于“仅给答案”教师的倒挂。在 Qwen 检索对照下，作者提出的 <code>ASA-OPD</code> 先从轨迹中抽取短答，再仅保留两位特权教师一致支持的 token 更新，在 HotpotQA、2Wiki、MuSiQue 上分别比相同更新比例的随机门控高出 14.21、14.62、7.37 个 F1 点，但在封闭短答集 QASC 上低 1.65 个点。需要注意，<code>ASA-OPD</code> 改写了实际参与评分的序列，且抽取失败时会回退到参考答案做有监督训练，目前仅在抽取式多跳问答中验证，未覆盖开放式长文本生成。</p>
+<p><span class="claim claim-self">本文归纳</span> 这两项实验指出了特权监督生效的共同前提：teacher 多看到的信息，必须同时满足表述风格可对齐、学生能采样到目标答案、且负向惩罚不误伤正确轨迹的解释部分；当额外信息与学生当前的表达分布不兼容时，信息更丰富的特权教师在原生 student 轨迹上反而可能带来负收益。</p>
 <h2 id="minimal-code-editing-实验">Minimal Code Editing 实验</h2>
-<p><span class="claim claim-personal">个人实验</span> 出处：<a href="#ref-nrehiew2026">@nrehiew_</a> 在 X 长文里设计的个人实验任务「Minimal Code Editing」：给定 buggy function，目标是只修 bug，并尽量少改其他代码。他先训练两个 teacher：</p>
+<p><span class="claim claim-personal">个人实验</span> <a href="#ref-nrehiew2026">@nrehiew_</a> 在一篇博客长文中设计了「Minimal Code Editing」对照实验：给定含 bug 的函数，要求模型修好 bug 并尽量少改动其余代码。作者先分别用 SFT 和 RL 训练出两个 teacher：</p>
 <table>
 <thead>
 <tr>
 <th>Teacher</th>
 <th>任务表现</th>
-<th>通用代码 benchmark (LiveCodeBench)</th>
+<th>通用代码基准（LiveCodeBench）</th>
 </tr>
 </thead>
 <tbody>
 <tr>
 <td>SFT</td>
 <td>学会</td>
-<td>明显退化（catastrophic forgetting）</td>
+<td>明显退化（灾难性遗忘）</td>
 </tr>
 <tr>
 <td>RL</td>
@@ -576,13 +604,13 @@ footer.brief-foot a:hover { color: var(--text); }
 </tr>
 </tbody>
 </table>
-<p>然后用这两个 teacher 各自做 OPD，观察 student 的结果：</p>
+<p>随后用这两个 teacher 各自做 OPD，观察 student 的表现：</p>
 <table>
 <thead>
 <tr>
 <th>路径</th>
 <th>任务表现</th>
-<th>通用代码 benchmark</th>
+<th>通用代码基准</th>
 </tr>
 </thead>
 <tbody>
@@ -601,20 +629,20 @@ footer.brief-foot a:hover { color: var(--text); }
 <blockquote>
 <p>即使 SFT teacher 自己在通用代码上已经退化，从它蒸出来的 OPD student 仍然不退化。</p>
 </blockquote>
-<p><span class="claim claim-self">本文归纳</span> 这个对照说明，teacher 的通用能力退化并不必然按同样方式传给 student。作者将学生自身生成的训练轨迹视为重要解释；但上述对照并未独立消融所有变量，不能排除训练目标、更新幅度和任务配置的影响。</p>
+<p><span class="claim claim-self">本文归纳</span> 这组对照表明，teacher 自身在通用任务上的退化未必会同样传给 OPD student。作者将其归因于训练轨迹始终由 student 自己采样生成；不过该实验未对目标函数、更新步幅和任务分布做独立消融，不能排除这些因素的影响。</p>
 <p><a id="几何视角-on-policy-data-自带-kl-minimal-约束"></a></p>
 <h2 id="学生采样与抗遗忘-已有观察及外推边界">学生采样与抗遗忘：已有观察及外推边界</h2>
-<p><span class="claim claim-paper">论文</span> <a href="#ref-shenfeld2025">RL's Razor</a>（MIT Improbable AI，Shenfeld et al. 2025）给出几何机制：</p>
+<p><span class="claim claim-paper">论文</span> <a href="#ref-shenfeld2025">RL's Razor</a>（MIT Improbable AI，Shenfeld et al. 2025）从几何角度解释了在线 RL 为何遗忘更少：</p>
 <blockquote>
 <p>在所有能够解决新任务的策略中，policy gradient 隐式偏向其中「和当前策略 KL 最近」的那一个。</p>
 </blockquote>
-<p>该论文研究在线 RL 的隐式偏置，并在 LLM 与机器人 foundation model 设置中比较策略 KL 距离与遗忘。它为理解在线采样提供了理论参照，但不是对任意 OPD 更新的硬约束：不能由此推导每一步 OPD 都停留在固定 KL 邻域，或一定保留旧能力。</p>
-<p><span class="claim claim-paper">论文</span> <a href="#ref-nie2026">Dong Nie 2026</a>（独立研究者，arXiv:2605.22731）从 state distribution 的角度写了同一件事：</p>
+<p>该工作在 LLM 与机器人基座模型上比较了策略 KL 距离与旧能力保留率，可作为理解在线采样的理论参照，但并不是对任意 OPD 更新的逐步硬约束，不能由此推导每一步 OPD 都停留在固定 KL 邻域内或必定保留旧能力。</p>
+<p><span class="claim claim-paper">论文</span> <a href="#ref-nie2026">Dong Nie 2026</a>（独立研究者，arXiv:2605.22731）从训练状态分布的来源对比了三类后训练范式：</p>
 <table>
 <thead>
 <tr>
 <th>方法</th>
-<th>训练 state 来源</th>
+<th>训练状态分布来源</th>
 </tr>
 </thead>
 <tbody>
@@ -624,30 +652,30 @@ footer.brief-foot a:hover { color: var(--text); }
 </tr>
 <tr>
 <td>RL</td>
-<td>当前模型 induced</td>
+<td>由当前模型采样生成</td>
 </tr>
 <tr>
 <td>OPD</td>
-<td>当前模型 induced（student 端）</td>
+<td>由当前 student 采样生成</td>
 </tr>
 </tbody>
 </table>
-<p><span class="claim claim-self">本文归纳</span> OPD 在 student 自己访问的 prefix 上接受 teacher 监督，这与离线拟合 teacher 固定轨迹不同；但它并不自动等同于不遗忘。</p>
-<p><span class="claim claim-paper">论文</span> <a href="#ref-liu2026">SSA</a>（四川大学 + 华科 + 京东零售，Liu et al. 2026）在可验证数学推理上给出了直接的反面实测：固定学生为 <code>Qwen3-1.7B</code> 在 <code>DAPO-Math-17K</code> 上向 <code>Qwen3-4B-RL</code>、<code>8B-RL</code>、<code>32B-RL</code> 做标准 OPD 时，随着 teacher 规模增大、师生分布裂口拉宽，学生在 7 个未见测试集上<strong>原本已稳会题</strong>（初始 12 次采样至少对 10 次）的<strong>退化率依次升至 6.4% → 9.5% → 12.0%</strong>，同时新题习得率从 <code>9.2%</code> 降至 <code>6.7%</code> 和 <code>5.7%</code>。</p>
-<p>原因在于 reverse-KL 隐式奖励在 <code>log π_T(y_t|c_t) &lt; log π_S(y_t|c_t)</code> 时对学生轨迹施加无界负惩罚——哪怕这条轨迹最终给出了正确答案，teacher 也会因为自己偏好别的措辞而把学生原本可行的解法压掉。<span class="claim claim-paper">论文</span> <a href="#ref-liu2026">SSA</a> 用两条约束缓解该问题：只在结局验证正确（<code>R=1</code>）的轨迹上激活，并在 <code>log π_S &gt; log π_T</code> 的冲突 token 上把负奖励衰减为有界饱和函数（<code>8B-RL -&gt; 1.7B</code> 退化率由 <code>9.5%</code> 降至 <code>6.9%</code>，7 基准均分从 <code>27.5</code> 提至 <code>31.6</code>；在 <code>8B-RL -&gt; 8B</code> 上结合 <code>R=1</code> 选择达到 <code>58.4</code>，高于未用 outcome 门控的 <code>42.6</code> 与 teacher <code>42.7</code>）。需要看清边界：SSA 强依赖可验证结局奖励 <code>R</code> 识别正确轨迹，对没有确定性 verifier 的开放生成任务暂不适用，且仅在非 thinking 的 Qwen3 数学设置上验证。</p>
-<p><span class="claim claim-self">本文归纳</span> 到这一步，关于“OPD 天然抗遗忘”的说法需要收紧：学生自采样只改变了“在哪儿更新”（state coverage），不保证“不伤及已会路径”；在师生冲突大的位置，仍然需要结合可验证信号或策略约束控制负向压制，至于不依赖 <code>R</code> 的联合实测仍有待补齐。</p>
+<p><span class="claim claim-self">本文归纳</span> OPD 在 student 实际访问到的前缀上接受 teacher 监督，避免了离线拟合外部固定轨迹的分布偏移，但这并不自动等于不会遗忘。</p>
+<p><span class="claim claim-paper">论文</span> <a href="#ref-liu2026">SSA</a>（四川大学、华中科技大学、京东零售，Liu et al. 2026）在可验证数学推理上给出了直接反例：固定 <code>Qwen3-1.7B</code> 为学生，在 <code>DAPO-Math-17K</code> 上分别向 <code>Qwen3-4B-RL</code>、<code>8B-RL</code>、<code>32B-RL</code> 教师做标准 OPD。随着教师规模增大、师生分布差距拉宽，学生在 7 个未见测试集上<strong>原本能稳定做对的题目</strong>（初始 12 次采样至少答对 10 次），<strong>退化率依次升至 <span class="katex"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.8056em;vertical-align:-0.0556em;"></span><span class="mord">6.4%</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">→</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:0.8056em;vertical-align:-0.0556em;"></span><span class="mord">9.5%</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">→</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:0.8056em;vertical-align:-0.0556em;"></span><span class="mord">12.0%</span></span></span></span></strong>，而新题习得率则从 9.2% 降至 6.7% 和 5.7%。</p>
+<p>根因在于 reverse-KL 的隐式奖励在 <span class="katex"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:1em;vertical-align:-0.25em;"></span><span class="mop">lo<span style="margin-right:0.01389em;">g</span></span><span class="mspace" style="margin-right:0.1667em;"></span><span class="mord"><span class="mord mathnormal" style="margin-right:0.03588em;">π</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.3283em;"><span style="top:-2.55em;margin-left:-0.0359em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="sizing reset-size6 size3 mtight"><span class="mord mathnormal mtight" style="margin-right:0.13889em;">T</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span><span class="mopen">(</span><span class="mord"><span class="mord mathnormal" style="margin-right:0.03588em;">y</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.2806em;"><span style="top:-2.55em;margin-left:-0.0359em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="sizing reset-size6 size3 mtight"><span class="mord mathnormal mtight">t</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">∣</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:1em;vertical-align:-0.25em;"></span><span class="mord"><span class="mord mathnormal">c</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.2806em;"><span style="top:-2.55em;margin-left:0em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="sizing reset-size6 size3 mtight"><span class="mord mathnormal mtight">t</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span><span class="mclose">)</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">&lt;</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:1em;vertical-align:-0.25em;"></span><span class="mop">lo<span style="margin-right:0.01389em;">g</span></span><span class="mspace" style="margin-right:0.1667em;"></span><span class="mord"><span class="mord mathnormal" style="margin-right:0.03588em;">π</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.3283em;"><span style="top:-2.55em;margin-left:-0.0359em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="sizing reset-size6 size3 mtight"><span class="mord mathnormal mtight" style="margin-right:0.05764em;">S</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span><span class="mopen">(</span><span class="mord"><span class="mord mathnormal" style="margin-right:0.03588em;">y</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.2806em;"><span style="top:-2.55em;margin-left:-0.0359em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="sizing reset-size6 size3 mtight"><span class="mord mathnormal mtight">t</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">∣</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:1em;vertical-align:-0.25em;"></span><span class="mord"><span class="mord mathnormal">c</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.2806em;"><span style="top:-2.55em;margin-left:0em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="sizing reset-size6 size3 mtight"><span class="mord mathnormal mtight">t</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span><span class="mclose">)</span></span></span></span> 时会对学生采样 token 施加无上界的负惩罚——哪怕整条轨迹最终算出了正确答案，只要学生的合法推导措辞不是 teacher 偏好的写法，原本可行的解题路径就会被压掉。<span class="claim claim-paper">论文</span> <a href="#ref-liu2026">SSA</a> 用两条约束缓解这一退化：仅在最终答案验证正确（<span class="katex"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.6833em;"></span><span class="mord mathnormal" style="margin-right:0.00773em;">R</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:0.6444em;"></span><span class="mord">1</span></span></span></span>）的轨迹上启用保护，并将 <span class="katex"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.8889em;vertical-align:-0.1944em;"></span><span class="mop">lo<span style="margin-right:0.01389em;">g</span></span><span class="mspace" style="margin-right:0.1667em;"></span><span class="mord"><span class="mord mathnormal" style="margin-right:0.03588em;">π</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.3283em;"><span style="top:-2.55em;margin-left:-0.0359em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="sizing reset-size6 size3 mtight"><span class="mord mathnormal mtight" style="margin-right:0.05764em;">S</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">&gt;</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:0.8889em;vertical-align:-0.1944em;"></span><span class="mop">lo<span style="margin-right:0.01389em;">g</span></span><span class="mspace" style="margin-right:0.1667em;"></span><span class="mord"><span class="mord mathnormal" style="margin-right:0.03588em;">π</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.3283em;"><span style="top:-2.55em;margin-left:-0.0359em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="sizing reset-size6 size3 mtight"><span class="mord mathnormal mtight" style="margin-right:0.13889em;">T</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span></span></span></span> 冲突位置上的负奖励压缩为有界饱和函数（在 <code>8B-RL -&gt; 1.7B</code> 上把原有掌握题目的退化率从 9.5% 压至 6.9%，7 榜均分从 27.5 提至 31.6；在 <code>8B-RL -&gt; 8B</code> 上结合 <span class="katex"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.6833em;"></span><span class="mord mathnormal" style="margin-right:0.00773em;">R</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:0.6444em;"></span><span class="mord">1</span></span></span></span> 筛选达到 58.4，高于未加结局门控的 42.6 与教师自身的 42.7）。该方案强依赖确定性结局奖励 <span class="katex"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.6833em;"></span><span class="mord mathnormal" style="margin-right:0.00773em;">R</span></span></span></span> 来识别正确轨迹，暂不适用于缺乏二值验证器的开放式生成，且实验仅覆盖非 thinking 模式的 Qwen3 数学任务。</p>
+<p><span class="claim claim-self">本文归纳</span> 因此，“OPD 天然抗遗忘”的说法需要收紧：学生自采样只改变了“在哪些状态上更新”，并不保证“不误伤原本做对的路径”；当师生分布冲突较大时，仍需借助可验证结局或负向惩罚限幅来保护既有能力，不依赖 <span class="katex"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.6833em;"></span><span class="mord mathnormal" style="margin-right:0.00773em;">R</span></span></span></span> 的通用防护方案尚待实证。</p>
 <h2 id="学生自己采样-不等于每一步都要刷新-rollout">学生自己采样，不等于每一步都要刷新 rollout</h2>
-<p><span class="claim claim-paper">论文</span> <a href="#ref-semiopd2026">Semi-OPD</a> 保留 student-generated data，但把 rollout 固定为训练开始前由 initial student 生成的一次缓存；优化过程中，current student 的 log-prob 和 per-token advantage 仍会重算。它不是把 teacher 轨迹拿来做离线 SFT，而是在“轨迹是否随 student 更新”这一处与标准 OPD 做对照。</p>
-<p>论文比较了 <strong>17 个</strong> teacher–student pair，覆盖 Qwen3、DeepSeek-R1-Distill 与 Nemotron-Cascade-2。在其数学推理设置里，Semi-OPD 有 <strong>14 个</strong> pair 超过持续刷新 rollout 的 OPD，最高报告 <strong>+13.6%</strong> accuracy 与 <strong>11.4×</strong> training speedup；剩余 3 个 pair 的差距为 0.1%–2.6%。Semi-OPD 相对 OPD 的收益与 initial top-64 output-token overlap 呈负相关（Pearson <code>r=-0.73</code>）：初始 overlap 低时，持续从 evolving student 采样会让轨迹更贴近 current student，却可能更偏离 teacher；初始 overlap 高时，标准 OPD 才更可能保留优势。</p>
-<p><span class="claim claim-self">本文归纳</span> 这把“on-policy”拆成两层：训练轨迹要覆盖 student 会访问的 state，也要处在 teacher 能给出有效监督的区域。固定 initial-student rollout 是一项用 teacher compatibility 换 student freshness 的设计选择，不是普适替代。上述结果主要来自 DAPO-Math 上的 reasoning pair，不能直接外推到 agent、多域或其它 distillation objective，也没有给出跨设置通用的 overlap 阈值。</p>
+<p><span class="claim claim-paper">论文</span> <a href="#ref-semiopd2026">Semi-OPD</a> 同样使用学生自己生成的轨迹，但把轨迹池固定为训练开始前由初始 student 采样的一次离线缓存；训练过程中，当前 student 的对数概率与逐 token 优势仍按最新参数实时重算。它并非拿 teacher 轨迹做离线 SFT，而是专门隔离“训练轨迹是否随 student 持续刷新”这一变量与标准 OPD 对照。</p>
+<p>论文在 17 组师生配对（覆盖 Qwen3、DeepSeek-R1-Distill 与 Nemotron-Cascade-2）上做了数学推理对比：Semi-OPD 在 <strong>14 组</strong>配对上优于持续刷新轨迹的 OPD，最高提升 <strong>+13.6%</strong> 准确率并取得 <strong>11.4×</strong> 训练加速；其余 3 组的差距在 0.1%–2.6% 之间。Semi-OPD 相对标准 OPD 的收益与初始 top-64 输出 token 重叠率呈明显负相关（Pearson <span class="katex"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.4306em;"></span><span class="mord mathnormal" style="margin-right:0.02778em;">r</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:0.7278em;vertical-align:-0.0833em;"></span><span class="mord">−</span><span class="mord">0.73</span></span></span></span>）：初始重叠率低时，持续从更新中的 student 采样虽让轨迹紧跟当前学生，却可能离 teacher 的高置信区域越来越远；只有初始重叠率较高时，持续刷新才更容易保住优势。</p>
+<p><span class="claim claim-self">本文归纳</span> 这把“on-policy”拆成了两层要求：训练轨迹既要覆盖 student 实际会走到的状态，又要留在 teacher 能给出可靠监督的区域内。缓存初始 student 轨迹是用“对 teacher 的分布兼容性”去换“对当前 student 的新鲜度”，属于按初始重叠度取舍的设计选择。上述结论主要来自 <code>DAPO-Math</code> 推理配对，不能直接外推到多轮 Agent 或其他蒸馏目标，论文也未给出跨任务通用的重叠率切换阈值。</p>
 <p><a id="token-视角-高概率交集承担学习"></a></p>
 <h2 id="师生高概率-token-的交集提供了哪些学习信号">师生高概率 token 的交集提供了哪些学习信号</h2>
-<p><span class="claim claim-paper">论文</span> <a href="#ref-li2026">Rethinking OPD</a>（清华 THUNLP，Li et al. 2026）报告：OPD 中主要承担学习的部分，是 student 高概率 token 与 teacher 高概率 token 的<strong>交集</strong>，这个集合上承载了 <strong>97-99% 的概率质量</strong>。词表绝大部分位置在 student 端就接近 0 概率，对 reverse-KL 的贡献趋零。具体实验在 R1-Distill-1.5B (student) + JustRL-1.5B / R1-Distill-7B (teacher) 这一组配置上得到：</p>
+<p><span class="claim claim-paper">论文</span> <a href="#ref-li2026">Rethinking OPD</a>（清华 THUNLP，Li et al. 2026）指出，OPD 中真正承载有效梯度的是 student 高概率 token 与 teacher 高概率 token 的<strong>交集</strong>——在成功训练的配置里，这一共享集合占据了 <strong>97%–99% 的概率质量</strong>，而词表绝大多数位置在 student 端概率接近零，对 reverse-KL 梯度的贡献几乎可忽略。以 <code>R1-Distill-1.5B</code> 为 student，分别向 <code>JustRL-1.5B</code> 与更强的 <code>R1-Distill-7B</code> 蒸馏时出现了明显反差：</p>
 <table>
 <thead>
 <tr>
 <th>Teacher</th>
-<th>整体强弱</th>
+<th>整体基准强弱</th>
 <th>OPD 结果</th>
 </tr>
 </thead>
@@ -664,182 +692,181 @@ footer.brief-foot a:hover { color: var(--text); }
 </tr>
 </tbody>
 </table>
-<p>同一篇工作把 top-k token 拆成 overlap（和 teacher top-k 重合）和 non-overlap，单独做消融：</p>
+<p>作者进一步把每个位置上的 top-<span class="katex"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.6944em;"></span><span class="mord mathnormal" style="margin-right:0.03148em;">k</span></span></span></span> 候选拆为 overlap（与 teacher top-<span class="katex"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.6944em;"></span><span class="mord mathnormal" style="margin-right:0.03148em;">k</span></span></span></span> 重合）和 non-overlap 两部分分别消融：</p>
 <table>
 <thead>
 <tr>
-<th>训练范围</th>
-<th>效果</th>
+<th>训练监督范围</th>
+<th>训练效果</th>
 </tr>
 </thead>
 <tbody>
 <tr>
-<td>只在 overlap</td>
-<td>几乎等于完整 top-k OPD</td>
+<td>仅优化 overlap 部分</td>
+<td>几乎等同于完整 top-<span class="katex"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.6944em;"></span><span class="mord mathnormal" style="margin-right:0.03148em;">k</span></span></span></span> OPD</td>
 </tr>
 <tr>
-<td>只在 non-overlap</td>
+<td>仅优化 non-overlap 部分</td>
 <td>几乎无效</td>
 </tr>
 </tbody>
 </table>
-<p><span class="claim claim-self">本文归纳</span> 这里的 token 交集与前面讨论的策略 KL 不是同一个量。前者比较师生在特定 prefix 上的高概率 token，后者比较策略分布的变化；它们可能相关，但现有材料没有给出等价关系，也没有联合实验说明它们如何共同影响遗忘。</p>
-<p><span class="claim claim-paper">论文</span> <a href="#ref-li2026">Rethinking OPD</a> 的另一组实验：Qwen3-1.7B-Base 做 student，用 non-thinking teacher 和 GRPO 后的 thinking teacher 分别蒸馏，基准表现未必更强的 GRPO teacher 蒸馏效果反而更好，论文归因于它和 base student 的 thinking pattern 一致、初始 overlap 更高。</p>
-<p>这给出一种 teacher 选型直觉：</p>
+<p><span class="claim claim-self">本文归纳</span> 需要注意，特定前缀上的高概率 token 交集与前文讨论的策略整体 KL 散度并非同一个量：前者衡量单步局部候选重合度，后者衡量整条策略分布的偏移。两者可能相关，但现有文献并未证明等价关系，也缺乏同时追踪这两个量与旧任务遗忘率的联合实验。</p>
+<p><span class="claim claim-paper">论文</span> <a href="#ref-li2026">Rethinking OPD</a> 还对比了推理展开风格的匹配度：以 <code>Qwen3-1.7B-Base</code> 为 student，分别用 non-thinking 教师和经 GRPO 训练的 thinking 教师蒸馏。基准分数未必更高的 GRPO 教师，蒸馏效果反而更好；作者将其归因于该教师与 base student 的推理展开模式一致、初始高概率 token 重叠度更高：</p>
 <blockquote>
-<p>在两个 teacher 中，基准表现稍弱但与 student thinking pattern 更兼容者，OPD 效果反而更好。</p>
+<p>面对两个能力接近的 teacher，基准分数稍弱但推理展开风格与 student 更兼容的那个，OPD 效果反而更好。</p>
 </blockquote>
 <p><a id="伪收敛的微观签名"></a></p>
 <h2 id="loss-下降但任务表现不升-检查师生分布失配">loss 下降但任务表现不升：检查师生分布失配</h2>
-<p><span class="claim claim-paper">论文</span> <a href="#ref-li2026">Rethinking OPD</a> 的 failure mode 分析：per-token reverse-KL 持续下降，loss 数值收敛，downstream 却没有提升。机制是 reverse-KL 可以在很多形态下数值下降：student 将概率从一个错误的非 teacher token 移到另一个错误的非 teacher token 上，per-token loss 仍然下降，overlap 完全不变。student 始终在 teacher 的低概率区重新分配自己的高概率。</p>
-<p>诊断时可以同时看下列指标。论文报告的 97–99% 是共享 token 集合承载的概率质量，不是 top-k 集合重叠率的通用验收阈值。</p>
+<p><span class="claim claim-paper">论文</span> <a href="#ref-li2026">Rethinking OPD</a> 在失效分析中记录了一种典型伪收敛：训练期逐 token reverse-KL 持续下降，下游指标却停滞不前。原因在于 reverse-KL 无需向 teacher 高概率区靠拢也能在数值上变小——只要 student 把概率质量从一个非 teacher 偏好的错误 token 挪到另一个错误 token 上，逐 token 损失依然下降，但师生高概率词的重叠度丝毫未变，student 始终在 teacher 的低概率区内部重排概率。</p>
+<p>排查这类停滞时，需要把损失曲线与局部重叠度放到一起核对（文中 97%–99% 指共享集合承载的概率质量，并非 top-<span class="katex"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.6944em;"></span><span class="mord mathnormal" style="margin-right:0.03148em;">k</span></span></span></span> 集合重叠率的通用验收线）：</p>
 <table>
 <thead>
 <tr>
 <th>训练状态</th>
-<th>per-token reverse-KL</th>
-<th>top-k overlap 占比</th>
-<th>downstream metric</th>
+<th>逐 token reverse-KL</th>
+<th>top-<span class="katex"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.6944em;"></span><span class="mord mathnormal" style="margin-right:0.03148em;">k</span></span></span></span> 重叠度</th>
+<th>下游任务指标</th>
 </tr>
 </thead>
 <tbody>
 <tr>
-<td>支持有效学习的现象</td>
+<td>有效对齐</td>
 <td>下降</td>
-<td>师生高概率 token 逐步对齐</td>
+<td>师生高概率 token 逐步靠拢</td>
 <td>上升</td>
 </tr>
 <tr>
 <td>伪收敛</td>
 <td>下降</td>
-<td>持平</td>
+<td>持平不动</td>
 <td>无提升</td>
 </tr>
 </tbody>
 </table>
-<p><span class="claim claim-self">本文归纳</span> 仅 KL 下降不足以判断训练有效。如果 overlap 持平且下游指标不升，应检查师生分布失配，而不是宣布收敛。<a href="#ref-li2026">Rethinking OPD</a> 在其失配配置中尝试先做短暂 off-policy 对齐、再恢复 OPD；<a href="#ref-zhang2026dyna">Zhang et al.</a> 进一步把这一直觉机制化为更具体的目标函数与 SFT 热启选择。</p>
-<h2 id="粒度与散度怎么选-fkl-rkl-与按态路由">粒度与散度怎么选：FKL、RKL 与按态路由</h2>
-<p><span class="claim claim-paper">论文</span> <a href="#ref-strauss2026">Strauss et al.</a>（Princeton + Bar-Ilan，2026）沿两条正交轴刻画 OPD 目标函数的差异：</p>
+<p><span class="claim claim-self">本文归纳</span> 单看 KL 损失下降不足以判断蒸馏生效；一旦重叠度持平且下游指标不涨，应优先排查师生初始分布失配。<a href="#ref-li2026">Rethinking OPD</a> 在失配配置中尝试先做一轮简短的离线蒸馏拉齐先验、再恢复 OPD；<a href="#ref-zhang2026dyna">Zhang et al.</a> 则从学习动力学角度解释了这轮 SFT 热启的作用，并给出了按状态切换散度的训练配方。</p>
+<h2 id="粒度与散度怎么选-fkl-rkl-与按状态切换">粒度与散度怎么选：FKL、RKL 与按状态切换</h2>
+<p><span class="claim claim-paper">论文</span> <a href="#ref-strauss2026">Strauss et al.</a>（Princeton、Bar-Ilan，2026）沿“监督粒度”和“散度方向”两条轴对比了 OPD 目标函数的行为差异：</p>
 <ol>
-<li><strong>序列级 vs token 级（Future Agreement Bias）</strong>：sequence-level OPD 会优先拉高那些“后续能和 teacher 快速达成一致”的短或模板化前缀——即使 teacher 对该前缀本身并不高看。在 WildJailbreak 混合安全对齐实验里（<code>Qwen3-1.7B</code> 学 <code>Qwen3-8B</code>），teacher 对良性请求的误拒率只有 <code>17.5%</code>，sequence-level OPD 却因拒答前缀后续极易与 teacher 一致而几乎全盘拒答良性请求；token-level 目标则没有这种反向学习顺序。（相反，当某条起手的后续分布与 teacher 高度一致且集中导向正确结果时，该偏置反而可能加速学通。）</li>
-<li><strong>Forward KL vs Reverse KL / JS</strong>：token-level FKL 的 logit 梯度正比于 <code>π_T - π_θ</code>，只有趋近 teacher 时才消失；而 RKL 和 JS 在学生对 teacher 目标 token 初概率极低（如 <code>≤ 10^-3</code>）时目标景观趋于平坦、发生梯度消失。在包含 <strong>96 个</strong>发行晚于基座模型 <code>Qwen2.5-1.5B-Base</code> 的 Python API 补全任务上，FKL 与 50/50 <code>FKL+RKL</code> 均能迁入新 API，RKL 和 JS 明显停滞。反之，在学生<strong>已经具备部分能力</strong>且<strong>师生能力差距拉大</strong>的场景（<code>Qwen3-0.6B/1.7B</code> 在 <code>MATH500</code> 学 <code>4B→32B</code> 教师），FKL 强行拉向学生够不着的高难度路径，随教师放大反而退步（0.6B：<code>49.9% → 47.5%</code>），RKL 按学生现有概率加权，稳守可达解法（<code>51.6% → 51.5%</code>）。需要说明的是，该工作的优化时间分离定理基于 tabular logits 参数化推导，深层网络参数共享的耦合效应仍需实验补充。</li>
+<li><strong>序列级 vs token 级（Future Agreement Bias）</strong>：序列级 OPD 会优先抬高那些“后续生成容易与 teacher 迅速达成一致”的短前缀或模板化前缀，哪怕 teacher 在当前步并不偏好该前缀本身。在 WildJailbreak 混合安全对齐实验中（<code>Qwen3-1.7B</code> 向 <code>Qwen3-8B</code> 蒸馏），teacher 对良性请求的误拒率仅为 17.5%，但序列级 OPD 因“一旦拒答、后续措辞极易与 teacher 一致”而退化为几乎全盘拒答良性请求；逐 token 目标则不会诱发这种反向捷径（反过来，若某类起手式的后续路径天然集中导向正确结果，这一偏置也可能加快收敛）。</li>
+<li><strong>Forward KL vs Reverse KL / JS</strong>：逐 token FKL 对 logit 的梯度正比于 <span class="katex"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.7333em;vertical-align:-0.15em;"></span><span class="mord"><span class="mord mathnormal" style="margin-right:0.03588em;">π</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.3283em;"><span style="top:-2.55em;margin-left:-0.0359em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="sizing reset-size6 size3 mtight"><span class="mord mathnormal mtight" style="margin-right:0.13889em;">T</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span><span class="mspace" style="margin-right:0.2222em;"></span><span class="mbin">−</span><span class="mspace" style="margin-right:0.2222em;"></span></span><span class="base"><span class="strut" style="height:0.5806em;vertical-align:-0.15em;"></span><span class="mord"><span class="mord mathnormal" style="margin-right:0.03588em;">π</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.3361em;"><span style="top:-2.55em;margin-left:-0.0359em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="sizing reset-size6 size3 mtight"><span class="mord mathnormal mtight" style="margin-right:0.02778em;">θ</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span></span></span></span>，只有在学生逼近教师时才趋于零；而 RKL 与 JS 在学生对教师目标 token 的初始概率极低（例如 <span class="katex"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.7719em;vertical-align:-0.136em;"></span><span class="mrel">≤</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:0.8141em;"></span><span class="mord">1</span><span class="mord"><span class="mord">0</span><span class="msupsub"><span class="vlist-t"><span class="vlist-r"><span class="vlist" style="height:0.8141em;"><span style="top:-3.063em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="sizing reset-size6 size3 mtight"><span class="mord mtight"><span class="mord mtight">−</span><span class="mord mtight">3</span></span></span></span></span></span></span></span></span></span></span></span>）时曲面高度平坦，极易发生梯度消失。在 <strong>96 个</strong>发布时间晚于 <code>Qwen2.5-1.5B-Base</code> 预训练截点的 Python 新 API 补全任务上，FKL 与 50/50 <code>FKL+RKL</code> 均能顺利注入新 API 知识，RKL 与 JS 则明显停滞。相反，当学生<strong>已具备部分解题基础</strong>且<strong>师生容量差距拉大</strong>时（<code>Qwen3-0.6B/1.7B</code> 在 <code>MATH500</code> 上向 <code>4B -&gt; 32B</code> 教师学习），FKL 会强行把小模型拉向容量无法支撑的复杂解法，随教师放大反而掉点（0.6B 从 <span class="katex"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.8056em;vertical-align:-0.0556em;"></span><span class="mord">49.9%</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">→</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:0.8056em;vertical-align:-0.0556em;"></span><span class="mord">47.5%</span></span></span></span>）；RKL 按学生当前概率加权，反而能守住小模型自身可达的解法（<span class="katex"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.8056em;vertical-align:-0.0556em;"></span><span class="mord">51.6%</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">→</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:0.8056em;vertical-align:-0.0556em;"></span><span class="mord">51.5%</span></span></span></span>）。需要留意，文中关于两类散度收敛速率分离的理论证明基于独立表格化 logit（tabular logits）推导，深层网络参数共享带来的跨状态耦合仍需实验补充。</li>
 </ol>
-<p><span class="claim claim-paper">论文</span> <a href="#ref-zhang2026dyna">Zhang et al.</a>（UMN + OSU + Amazon + Virginia Tech，2026）把这种共享参数耦合与散度差异接到了具体训练配方上：在学生对 teacher <code>top-p</code>（<code>p=0.9</code>）概率质量覆盖极低的状态，全局 sampled-token RKL 会先压垮学生原本的推理模态，却没能把质量搬到 teacher 偏好 token 上。这解释了为什么 OPD 前做一轮 SFT warmup <strong>不同于 RL 前“播种多样解法”</strong>——它本质上是先把学生概率支撑域对齐到特定 teacher。基于同一诊断，作者提出<strong>按态 KL 路由</strong>：只在 student 对 teacher <code>top-p</code> 覆盖过低或严重低估状态切到 <code>top-K</code>（<code>K=16</code>）forward KL，其余状态保留 sampled-token OPD。在 <code>Qwen3-1.7B/4B/8B</code> 上，较 sampled-token OPD 在数学（Base 与 SFT 起点 Avg@8 均值 <code>+1.38–2.50 pp</code>）与 <code>CodeR1-12k</code> 代码生成（<code>HumanEval+</code>、<code>MBPP+</code>、<code>LiveCodeBench v6</code> 均值 <code>+2.92–3.44 pp</code> Avg@8）上均取得稳定增益，代价是引入 <code>p</code>、<code>K</code> 与路由阈值超参。</p>
+<p><span class="claim claim-paper">论文</span> <a href="#ref-zhang2026dyna">Zhang et al.</a>（UMN、OSU、Amazon、Virginia Tech，2026）进一步把散度差异落到了具体训练配方上：在学生对 teacher <code>top-p</code>（<span class="katex"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.625em;vertical-align:-0.1944em;"></span><span class="mord mathnormal">p</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:0.6444em;"></span><span class="mord">0.9</span></span></span></span>）概率质量覆盖极低的状态上，全局采样 token RKL 会先压垮学生原有的推理路径，却无法把概率质量搬到 teacher 偏好的 token 上。这也解释了为什么 OPD 前做一轮 SFT 热启<strong>不同于 RL 前“播种多样解法”</strong>——它的核心作用是先把学生的概率支撑域拉进目标 teacher 的高置信区。基于这一诊断，作者提出<strong>按状态切换 KL 方向</strong>：仅在学生对 teacher <code>top-p</code> 覆盖率过低或低估质量严重的状态上切换为局部 <code>top-K</code>（<span class="katex"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.6833em;"></span><span class="mord mathnormal" style="margin-right:0.07153em;">K</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:0.6444em;"></span><span class="mord">16</span></span></span></span>）forward KL，其余状态保留常规采样 token OPD。在 <code>Qwen3-1.7B/4B/8B</code> 上，该方案相对全局采样 token OPD 在数学（Base 与 SFT 起点 <code>Avg@8</code> 均值提升 <span class="katex"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.8389em;vertical-align:-0.1944em;"></span><span class="mord">+</span><span class="mord">1.38</span><span class="mord text"><span class="mord">–</span></span><span class="mord">2.50</span><span class="mord text"><span class="mord"> pp</span></span></span></span></span>）与 <code>CodeR1-12k</code> 代码生成（<code>HumanEval+</code>、<code>MBPP+</code>、<code>LiveCodeBench v6</code> 的 <code>Avg@8</code> 均值提升 <span class="katex"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.8389em;vertical-align:-0.1944em;"></span><span class="mord">+</span><span class="mord">2.92</span><span class="mord text"><span class="mord">–</span></span><span class="mord">3.44</span><span class="mord text"><span class="mord"> pp</span></span></span></span></span>）上均取得稳定增益，代价是额外引入了 <span class="katex"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.625em;vertical-align:-0.1944em;"></span><span class="mord mathnormal">p</span></span></span></span>、<span class="katex"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.6833em;"></span><span class="mord mathnormal" style="margin-right:0.07153em;">K</span></span></span></span> 与状态路由阈值等超参数。</p>
 <p><a id="五个正交维度"></a></p>
 <h2 id="比较采样-监督范围与-teacher-使用方式">比较采样、监督范围与 teacher 使用方式</h2>
-<p><span class="claim claim-self">本文归纳</span> 下表帮助比较文中方案的设计选择。各项可能相互影响，并非已证明独立或穷尽所有方法的坐标系。</p>
+<p><span class="claim claim-self">本文归纳</span> 把现有 OPD 变体放到同一张表里，可以按五个设计维度对照它们实际改动的位置：</p>
 <table>
 <thead>
 <tr>
 <th>维度</th>
-<th>含义</th>
-<th>主要取值</th>
+<th>关注问题</th>
+<th>代表取值</th>
 </tr>
 </thead>
 <tbody>
 <tr>
 <td>K1</td>
-<td>student 访问什么训练状态、何时刷新</td>
-<td>current-student rollout / initial-student cache（Semi-OPD）/ Uni-OPD data balancing / SFT teacher-support 热启</td>
+<td>student 访问哪些状态、何时刷新轨迹</td>
+<td>当前 student 实时采样 / 初始 student 轨迹缓存（Semi-OPD）/ 难度均衡采样（Uni-OPD）/ SFT 支撑域热启</td>
 </tr>
 <tr>
 <td>K2</td>
-<td>每个 state 上监督多少 token 与用什么散度</td>
-<td>sampled-token RKL / top-k local support / full-vocab / FKL（迁入新知识）vs RKL（保可达解）/ 按态 FKL 路由</td>
+<td>每个状态监督多少 token、选用哪种散度</td>
+<td>采样单 token RKL / top-<span class="katex"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.6944em;"></span><span class="mord mathnormal" style="margin-right:0.03148em;">k</span></span></span></span> 局部支撑域 / 全词表 / FKL（注入新知识）vs RKL（守住可达解）/ 按状态切换 FKL</td>
 </tr>
 <tr>
 <td>K3</td>
-<td>teacher 信号与额外信息</td>
-<td>teacher logits / OPSD reference / SDAR privileged context / ROPD rubric / 去风格差 SFT 混合 / 短答投影</td>
+<td>teacher 信号来源与特权信息形式</td>
+<td>常规 teacher logits / OPSD 参考答案 / SDAR 检索技能 / ROPD 语义评分细则 / 无图去风格差 SFT 混合 / 短答序列投影</td>
 </tr>
 <tr>
 <td>K4</td>
-<td>什么时候相信 teacher</td>
-<td>直接接受 / OPSD clipping / Uni-OPD margin calibration / SDAR sigmoid gate / ASA 双师门控 / SSA 正确轨迹自我锚定</td>
+<td>何时采纳或抑制 teacher 信号</td>
+<td>全量采纳 / OPSD 逐位置裁剪 / Uni-OPD 结局边界校准 / SDAR sigmoid 软门控 / ASA 双教师一致门控 / SSA 正确轨迹自我锚定</td>
 </tr>
 <tr>
 <td>K5</td>
-<td>OPD 在 pipeline 里的位置</td>
-<td>独立 self-distillation / domain experts 后 consolidation / 与 RL 融合 / RL 的 gated 辅助</td>
+<td>OPD 在后训练流水线中的位置</td>
+<td>独立自蒸馏 / 多领域专家训后合并 / 与 RL 同步双轨融合 / RL 主干上的门控辅助项</td>
 </tr>
 </tbody>
 </table>
-<p>这五个维度的取值分别对应外部源中的具体设计。</p>
-<p><strong>K1（state coverage）</strong>。标准 OPD 用 current student 持续刷新 rollout；<a href="#ref-semiopd2026">Semi-OPD</a> 复用 initial-student cache，要求先测量 student 与 teacher 的初始匹配，而不是把 freshness 当作无条件收益。<span class="claim claim-paper">论文</span> <a href="#ref-hou2026">Uni-OPD</a>（浙大 + 腾讯 LLM Department，Hou et al. 2026）进一步做 data balancing，让 student 持续访问“既不全对也不全错”的 informative state，防止 dense token signal 浪费在饱和或全错的 state 上。<span class="claim claim-paper">论文</span> <a href="#ref-sdar">SDAR</a>（美团 + 浙大，Lu et al. 2026）走到另一端，给 teacher 端挂载 privileged retrieved skills，把 teacher 的高概率分布拉到 student 单凭自己无法到达的区域，再蒸馏回 student 权重。</p>
-<p><strong>K2（signal density &amp; divergence）</strong>。除了每个 prefix 覆盖多少 token，还要决定采用 forward KL 还是 reverse KL，以及是否做按态切换（<a href="#ref-strauss2026">Strauss et al.</a> 证明新知识引入与能力差扩大时 FKL/RKL 分工相反；<a href="#ref-zhang2026dyna">Zhang et al.</a> 在低 overlap 态局部路由到 <code>top-K</code> FKL）：</p>
+<p>下面按这五个维度梳理代表方案的取舍：</p>
+<p><strong>K1（状态覆盖与刷新频率）</strong>。标准 OPD 用当前 student 持续刷新轨迹；<a href="#ref-semiopd2026">Semi-OPD</a> 复用初始 student 缓存，强调先测师生初始重叠度，而非默认“越新鲜越好”。<span class="claim claim-paper">论文</span> <a href="#ref-hou2026">Uni-OPD</a>（浙大、腾讯，Hou et al. 2026）进一步在题目难度上做动态均衡，让 student 集中访问“既非全对也非全错”的高信息量状态，避免密集 token 监督浪费在已饱和或完全够不着的状态上。<span class="claim claim-paper">论文</span> <a href="#ref-sdar">SDAR</a>（美团、浙大，Lu et al. 2026）则从 teacher 端拓宽覆盖面：给 teacher 挂载检索到的特权技能说明，将其高概率分布引导至 student 单靠自身探索难以触及的区域，再蒸馏回 student 权重。</p>
+<p><strong>K2（监督密度与散度方向）</strong>。除了决定每个前缀监督单个采样 token、top-<span class="katex"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.6944em;"></span><span class="mord mathnormal" style="margin-right:0.03148em;">k</span></span></span></span> 还是全词表，还需匹配散度方向（<a href="#ref-strauss2026">Strauss et al.</a> 区分了注入新知识与跨容量蒸馏时 FKL / RKL 的相反表现；<a href="#ref-zhang2026dyna">Zhang et al.</a> 在低覆盖状态局部切换为 top-16 FKL）：</p>
 <table>
 <thead>
 <tr>
-<th>取值</th>
-<th>估计性质</th>
-<th>工程代价</th>
-<th>默认采用方</th>
+<th>监督粒度</th>
+<th>梯度估计性质</th>
+<th>工程开销</th>
+<th>代表采用方</th>
 </tr>
 </thead>
 <tbody>
 <tr>
 <td>sampled-token</td>
-<td>单样本无偏估计，方差大；与 RKL 耦合在低初值易梯度消失</td>
-<td>成本低</td>
-<td><span class="claim claim-paper">论文</span> <a href="#ref-gkd">GKD</a>（Google DeepMind，Agarwal et al. 2023，ICLR 2024）方法学起源；<span class="claim claim-blog">工程博客</span> <a href="#ref-tml-opd">Thinking Machines Lab</a> 工程化导读；<span class="claim claim-tech">tech report</span> 小米 <a href="#ref-mimo">MiMo-V2-Flash</a></td>
+<td>单样本无偏估计，方差较大；配合 RKL 在低初值区易梯度消失</td>
+<td>低</td>
+<td><span class="claim claim-paper">论文</span> <a href="#ref-gkd">GKD</a>（Google DeepMind，Agarwal et al. 2023，ICLR 2024）；<span class="claim claim-blog">工程博客</span> <a href="#ref-tml-opd">Thinking Machines Lab</a>；<span class="claim claim-tech">tech report</span> 小米 <a href="#ref-mimo">MiMo-V2-Flash</a></td>
 </tr>
 <tr>
-<td>top-k</td>
-<td>截断到 teacher top-k 上的局部监督；可配合按态 FKL/RKL 路由</td>
+<td>top-<span class="katex"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.6944em;"></span><span class="mord mathnormal" style="margin-right:0.03148em;">k</span></span></span></span></td>
+<td>截断到 teacher top-<span class="katex"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.6944em;"></span><span class="mord mathnormal" style="margin-right:0.03148em;">k</span></span></span></span> 局部支撑域；可配合按状态 FKL/RKL 切换</td>
 <td>中等</td>
-<td><span class="claim claim-paper">论文</span> <a href="#ref-fu2026">Revisiting OPD</a>（CASIA SKL-MAIS + UCAS，Fu et al. 2026），自报长 prefix <code>+19.8%</code>；<a href="#ref-zhang2026dyna">Zhang et al.</a> 按态 top-16 FKL</td>
+<td><span class="claim claim-paper">论文</span> <a href="#ref-fu2026">Revisiting OPD</a>（中科院自动化所、国科大，Fu et al. 2026，长前缀自报 <span class="katex"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.8333em;vertical-align:-0.0833em;"></span><span class="mord">+</span><span class="mord">19.8%</span></span></span></span>）；<a href="#ref-zhang2026dyna">Zhang et al.</a> 按状态 top-16 FKL</td>
 </tr>
 <tr>
 <td>full-vocab</td>
-<td>固定 prefix 下对全词表求和，不引入 token 子采样误差；仍受轨迹随机性与散度选择约束</td>
-<td>成本高；需 logits 量化、hidden-state cache 等优化</td>
-<td><span class="claim claim-paper">论文</span> <a href="#ref-opsd2026">OPSD</a>（用 FKL）；<span class="claim claim-tech">tech report</span> <a href="#ref-deepseek-v4">DeepSeek-V4</a>；<a href="#ref-strauss2026">Strauss et al.</a> FKL+RKL 理论对照</td>
+<td>固定前缀下对全词表精确求和，无 token 子采样方差；仍受轨迹采样与散度方向制约</td>
+<td>高；常需 logits 量化或隐状态缓存优化</td>
+<td><span class="claim claim-paper">论文</span> <a href="#ref-opsd2026">OPSD</a>（采用 FKL）；<span class="claim claim-tech">tech report</span> <a href="#ref-deepseek-v4">DeepSeek-V4</a>；<a href="#ref-strauss2026">Strauss et al.</a> FKL+RKL 对照</td>
 </tr>
 </tbody>
 </table>
-<p><strong>K3（signal source）</strong>。经典 OPD 用 teacher logits（<a href="#ref-gkd">GKD</a> 范式）。<span class="claim claim-paper">论文</span> <a href="#ref-opsd2026">OPSD</a> 不要求更大的 teacher：两个条件策略从同一初始模型出发，student 只看问题，固定 teacher 多看已验证参考答案，并在 student 生成的同一 prefix 上给出分布。参数规模相同不代表监督没有外部来源；但正如 <span class="claim claim-paper">论文</span> <a href="#ref-wan2026">AdaOPD</a> 与 <a href="#ref-huang2026">Huang et al.</a> 所示，如果语言风格差过强或长解释导致序列不可达，仍需按实测风格差混入 teacher SFT 或投影到可用短答序列。<span class="claim claim-paper">论文</span> <a href="#ref-fang2026">ROPD</a>（中科大 + 腾讯，Fang et al. 2026）走得更远：teacher 只给文本答案，rubricator 生成 prompt-specific 的语义评判标准，verifier 用 rubric 给 rollout 打分作为 GRPO-style reward。论文自报 ~10× sample efficiency，黑盒 teacher 也支持。</p>
-<p><strong>K4（signal acceptance）</strong>。<span class="claim claim-paper">论文</span> <a href="#ref-opsd2026">OPSD</a> 对 per-token divergence 做 pointwise clipping，避免少量 style token 压过数学信号；但多模态报告和 RAG 实证说明仅有裁剪不够——还需要<a href="#ref-wan2026">AdaOPD</a> 按去条件风格差调混合比、<a href="#ref-huang2026">Huang et al.</a> 用双师答案一致性门控，或 <span class="claim claim-paper">论文</span> <a href="#ref-liu2026">SSA</a> 在正确轨迹（<code>R=1</code>）上对学生高置信冲突 token 做有界自我锚定。<span class="claim claim-paper">论文</span> <a href="#ref-hou2026">Uni-OPD</a> 的 outcome-guided margin calibration 显式恢复&quot;正确轨迹的 OPD return &gt; 错误轨迹&quot;顺序；<span class="claim claim-paper">论文</span> <a href="#ref-sdar">SDAR</a> 用 sigmoid gate <code>g_t = σ(β · sg(Δ_t))</code> 连续调权，仍属软调权而非 top-k 集合对齐检测。</p>
-<p><strong>K5（pipeline position）</strong>。四种 pipeline 位置：</p>
+<p><strong>K3（监督信号来源）</strong>。经典 OPD 直接读取更大教师的 logits（<a href="#ref-gkd">GKD</a>）。<span class="claim claim-paper">论文</span> <a href="#ref-opsd2026">OPSD</a> 省去了更大模型：从同一初始权重分出两条条件策略，固定参数的 teacher 多看一份参考答案，在 student 采样的前缀上提供全词表分布。不过正如 <span class="claim claim-paper">论文</span> <a href="#ref-wan2026">AdaOPD</a> 与 <a href="#ref-huang2026">Huang et al.</a> 所示，一旦特权侧引入强烈的语言风格差异，或长解释文本掩盖了核心短答，仍需按实测风格差混入 SFT 或先投影到短答序列。<span class="claim claim-paper">论文</span> <a href="#ref-fang2026">ROPD</a>（中科大、腾讯，Fang et al. 2026）则彻底去掉了白盒 logits 依赖：teacher 只提供文本参考答案，由 rubricator 生成逐题定制的语义评分细则（rubric），再由 verifier 给 student 轨迹打分充当 GRPO 奖励（论文自报约 <span class="katex"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.7278em;vertical-align:-0.0833em;"></span><span class="mord">10</span><span class="mord">×</span></span></span></span> 样本效率，并可直接对接闭源黑盒教师）。</p>
+<p><strong>K4（信号过滤与限幅）</strong>。<span class="claim claim-paper">论文</span> <a href="#ref-opsd2026">OPSD</a> 对逐 token 散度做逐位置裁剪，防止少数风格词淹没推理信号；多模态报告与多跳 RAG 实验进一步表明，仅靠幅度裁剪并不够，还需结合 <a href="#ref-wan2026">AdaOPD</a> 按无图前向剥离出的风格差调节 SFT 混合比、<a href="#ref-huang2026">Huang et al.</a> 用双教师答案一致性做 token 门控，或如 <span class="claim claim-paper">论文</span> <a href="#ref-liu2026">SSA</a> 在验证正确（<span class="katex"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.6833em;"></span><span class="mord mathnormal" style="margin-right:0.00773em;">R</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:0.6444em;"></span><span class="mord">1</span></span></span></span>）的轨迹上对学生高置信冲突 token 做有界衰减。此外，<span class="claim claim-paper">论文</span> <a href="#ref-hou2026">Uni-OPD</a> 通过结局引导的边界校准（margin calibration）强制恢复“正确轨迹的 OPD 总回报高于错误轨迹”的序关系；<span class="claim claim-paper">论文</span> <a href="#ref-sdar">SDAR</a> 则用连续 sigmoid 门控 <span class="katex"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.625em;vertical-align:-0.1944em;"></span><span class="mord"><span class="mord mathnormal" style="margin-right:0.03588em;">g</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.2806em;"><span style="top:-2.55em;margin-left:-0.0359em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="sizing reset-size6 size3 mtight"><span class="mord mathnormal mtight">t</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:1em;vertical-align:-0.25em;"></span><span class="mord mathnormal" style="margin-right:0.03588em;">σ</span><span class="mopen">(</span><span class="mord mathnormal" style="margin-right:0.05278em;">β</span><span class="mspace" style="margin-right:0.2222em;"></span><span class="mbin">⋅</span><span class="mspace" style="margin-right:0.2222em;"></span></span><span class="base"><span class="strut" style="height:1em;vertical-align:-0.25em;"></span><span class="mop"><span class="mord mathrm" style="margin-right:0.01389em;">sg</span></span><span class="mopen">(</span><span class="mord"><span class="mord">Δ</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.2806em;"><span style="top:-2.55em;margin-left:0em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="sizing reset-size6 size3 mtight"><span class="mord mathnormal mtight">t</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span><span class="mclose">))</span></span></span></span> 调节逐位置权重（属于按信号幅度软加权，不直接检验 top-<span class="katex"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.6944em;"></span><span class="mord mathnormal" style="margin-right:0.03148em;">k</span></span></span></span> 集合重叠度）。</p>
+<p><strong>K5（后训练流水线位置）</strong>。现有工作主要将 OPD 放在四类训练阶段：</p>
 <table>
 <thead>
 <tr>
-<th>取值</th>
+<th>流水线位置</th>
 <th>代表方案</th>
-<th>设计动机</th>
+<th>设计目的</th>
 </tr>
 </thead>
 <tbody>
 <tr>
-<td>独立 self-distillation</td>
+<td>独立自蒸馏</td>
 <td><span class="claim claim-paper">论文</span> <a href="#ref-opsd2026">OPSD</a></td>
-<td>student rollout + reference-conditioned fixed teacher，以密集 token 监督替代稀疏 outcome reward</td>
+<td>学生采样 + 参考答案条件下的固定教师，用密集 token 监督替代稀疏结局奖励</td>
 </tr>
 <tr>
-<td>domain experts 后 consolidation</td>
-<td><span class="claim claim-tech">tech report</span> <a href="#ref-deepseek-v4">DeepSeek-V4</a> on-policy distillation consolidation</td>
-<td>先用 SFT / GRPO 独立培养 domain experts，再用 OPD 把不同 domain 的能力合并进单一模型</td>
+<td>多领域专家训后合并</td>
+<td><span class="claim claim-tech">tech report</span> <a href="#ref-deepseek-v4">DeepSeek-V4</a></td>
+<td>先用 SFT / GRPO 独立训出单域专家，再用 OPD 将各域能力合入单一模型</td>
 </tr>
 <tr>
-<td>与 RL 融合</td>
+<td>与 RL 双轨融合</td>
 <td><span class="claim claim-tech">tech report</span> <a href="#ref-mimo">MiMo-V2-Flash</a> MOPD</td>
-<td>dense token reverse-KL 和 sparse outcome reward 双轨叠加</td>
+<td>逐 token reverse-KL 与验证器稀疏结局奖励同步叠加更新</td>
 </tr>
 <tr>
-<td>RL 的 gated 辅助</td>
+<td>RL 主干的门控辅助项</td>
 <td><span class="claim claim-paper">论文</span> <a href="#ref-sdar">SDAR</a></td>
-<td>主干仍是 GRPO，OPSD 的梯度贡献由 sigmoid 权重连续调节；自报 ALFWorld +9.4%、WebShop +10.2%、Search-QA +7.0%</td>
+<td>主干仍为 GRPO，OPSD 梯度由 sigmoid 门控连续调节（自报 ALFWorld <span class="katex"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.8333em;vertical-align:-0.0833em;"></span><span class="mord">+</span><span class="mord">9.4%</span></span></span></span>、WebShop <span class="katex"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.8333em;vertical-align:-0.0833em;"></span><span class="mord">+</span><span class="mord">10.2%</span></span></span></span>、Search-QA <span class="katex"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.8333em;vertical-align:-0.0833em;"></span><span class="mord">+</span><span class="mord">7.0%</span></span></span></span>）</td>
 </tr>
 </tbody>
 </table>
-<p><span class="claim claim-self">本文归纳</span> 这些项目用于拆开比较，不构成通用分类定理。例如，给 teacher 增加信息会改变其分布，也可能改变 gate 的权重分布；不能假设这些改动的收益可以独立叠加。</p>
+<p><span class="claim claim-self">本文归纳</span> 上述五项选择在实际训练中彼此耦合——例如给 teacher 增加特权信息既会改变其输出分布，也会连带改变门控的放行比例，调优时不能默认各项改动的收益可以独立相加。</p>
 <h2 id="开放问题">开放问题</h2>
-<p><span class="claim claim-self">本文归纳</span> 结合上述特权信息、散度设计与退化实测，原先留下的三个问题各自推进了一步，但仍未封闭：</p>
+<p><span class="claim claim-self">本文归纳</span> 结合近期的特权监督、散度分析与退化实验，仍有三个工程问题尚未闭合：</p>
 <ol>
-<li><strong>rollout、SFT warmup 与答案投影怎么联合选型？</strong> <a href="#ref-semiopd2026">Semi-OPD</a> 测 initial top-64 overlap 决定是否刷新 rollout；<a href="#ref-wan2026">AdaOPD</a> 用去条件 <code>g_hat</code> 动态调节 teacher SFT 占比；<a href="#ref-zhang2026dyna">Zhang et al.</a> 说明 SFT warmup 本质上是将学生支撑域拉到目标 teacher。仍缺跨任务方案的是：在没有图片切分或短答抽取器的多轮 Agent 轨迹里，如何低成本识别“学生轨迹可达但措辞不兼容”。</li>
-<li><strong>脱离可验证 reward 后，策略 KL 能否预测抗遗忘？</strong> <a href="#ref-liu2026">SSA</a> 已证明单纯学生采样不防退化（数学已会题退化随 teacher 放大升至 <code>12.0%</code>），并给出依靠 <code>R=1</code> 的防护路径；但在没有二值结局 verifier 的长对话和工具调用中，同时测量策略 KL、高概率交集与通用旧任务退化的受控实验仍然缺失。</li>
-<li><strong>如何避免特权信息的非答案负权重与过参数化敏感度？</strong> <a href="#ref-wan2026">AdaOPD</a> 揭示 <code>3.05 nats/token</code> 风格差，<a href="#ref-huang2026">Huang et al.</a> 揭示 <code>89.42%</code> 负权重集中在答案外的解释 token，说明仅仅调奖励尺度或做阈值裁剪还不够；目前 <code>τ</code>、<code>p/K/ε</code> 均依赖任务级验证集选择，尚缺跨模型家族免重调的通用兼容判据。</li>
+<li><strong>轨迹刷新、SFT 热启与短答投影如何联合选型？</strong> <a href="#ref-semiopd2026">Semi-OPD</a> 用初始 top-64 重叠率决定是否缓存轨迹；<a href="#ref-wan2026">AdaOPD</a> 用无图前向估计的风格差 <span class="katex"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.8889em;vertical-align:-0.1944em;"></span><span class="mord accent"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.6944em;"><span style="top:-3em;"><span class="pstrut" style="height:3em;"></span><span class="mord mathnormal" style="margin-right:0.03588em;">g</span></span><span style="top:-3em;"><span class="pstrut" style="height:3em;"></span><span class="accent-body" style="left:-0.2222em;"><span class="mord">^</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.1944em;"><span></span></span></span></span></span></span></span></span> 动态调节 teacher SFT 占比；<a href="#ref-zhang2026dyna">Zhang et al.</a> 说明 SFT 热启的本质是将学生支撑域拉向目标 teacher。但在既不能剥离图像输入、也没有标准短答抽取器的多轮 Agent 轨迹里，如何低成本区分“学生根本采不到正确路径”与“路径正确但措辞风格被误罚”，仍缺少通用诊断算子。</li>
+<li><strong>缺乏二值验证器时，如何防止跨容量 OPD 侵蚀既有能力？</strong> <a href="#ref-liu2026">SSA</a> 已证实单纯依赖学生自采样无法阻止原有掌握题目的退化（随教师放大升至 12.0%），但其保护机制依赖确定性结局 <span class="katex"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.6833em;"></span><span class="mord mathnormal" style="margin-right:0.00773em;">R</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:0.6444em;"></span><span class="mord">1</span></span></span></span>；在没有二值验证器的长对话与开放工具调用中，同时追踪策略整体 KL、局部高概率词交集与通用旧能力退化的受控实验仍然缺失。</li>
+<li><strong>如何降低特权监督的解释区负权重与门控超参数敏感性？</strong> <a href="#ref-wan2026">AdaOPD</a> 测出 3.05 nats/token 的语言风格差，<a href="#ref-huang2026">Huang et al.</a> 发现 89.42% 的负权重集中落在答案外的解释词上，说明单靠奖励线性缩放或固定阈值裁剪远远不够；而现有修复方案中的 <span class="katex"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.4306em;"></span><span class="mord mathnormal" style="margin-right:0.1132em;">τ</span></span></span></span>、<span class="katex"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.625em;vertical-align:-0.1944em;"></span><span class="mord mathnormal">p</span></span></span></span>、<span class="katex"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.6833em;"></span><span class="mord mathnormal" style="margin-right:0.07153em;">K</span></span></span></span> 与路由阈值 <span class="katex"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.4306em;"></span><span class="mord mathnormal">ϵ</span></span></span></span> 均依赖任务级验证集标定，尚缺跨模型家族免重调的自适应判据。</li>
 </ol>
-<p><span class="claim claim-self">本文归纳</span> 对已经有 verifier 或 rubric 资产的团队，<a href="#ref-fang2026">ROPD</a> 给出的范式提供了一条额外路径：这些资产原本服务于 RL reward，原则上也可以充当 OPD 的 teacher 替代。<strong>在这条路径下，白盒对话 teacher 的规模不再是必要条件。</strong></p>
+<p><span class="claim claim-self">本文归纳</span> 对已经积累了验证器或评分细则（rubric）资产的团队，<a href="#ref-fang2026">ROPD</a> 还提示了一条替代路线：这些原本用于 RL 奖励打分的资产，同样可以转化为 OPD 的教师信号——<strong>在这条路径下，是否拥有更大尺寸的白盒对话 teacher 已不再是必要前提。</strong></p>
 <h2 id="reference">Reference</h2>
 
 <ol class="ref-list">
@@ -900,6 +927,15 @@ footer.brief-foot a:hover { color: var(--text); }
 (function () {
   // Build TOC from H2 inside .body
   var body = document.getElementById('brief-body');
+  if (body) {
+    body.querySelectorAll('table').forEach(function (tbl) {
+      if (tbl.parentElement && tbl.parentElement.classList.contains('table-wrap')) return;
+      var wrap = document.createElement('div');
+      wrap.className = 'table-wrap';
+      tbl.parentNode.insertBefore(wrap, tbl);
+      wrap.appendChild(tbl);
+    });
+  }
   var tocList = document.getElementById('toc-list');
   if (!body || !tocList) return;
   var headings = body.querySelectorAll('h2');
