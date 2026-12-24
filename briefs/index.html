@@ -441,7 +441,7 @@ footer a:hover { color: var(--text); }
       <span class="idx mono">B001 / 2026-05-27</span>
     </div>
     <h2>OPD 与 OPSD：学生采样、特权信息与抗遗忘边界</h2>
-    <p class="desc">文章从 OPSD 与 Semi-OPD 对照出发，拆开 student state、特权风格差与答案可达性、FKL/RKL 梯度景观，以及已会能力退化的实证边界。</p>
+    <p class="desc">从 OPSD 双条件策略与 Semi-OPD 轨迹缓存对照出发，梳理师生状态重叠、语言风格差异、短答可达性、FKL/RKL 散度分工，以及跨容量蒸馏下原有掌握题目退化的实证边界。</p>
     <div class="badges mono">
       <span class="badge date">2026-05-27</span>
       <span class="badge revised">修订 2026-12-06</span>
@@ -509,7 +509,7 @@ footer a:hover { color: var(--text); }
       <span class="idx mono">B014 / 2026-08-09</span>
     </div>
     <h2>Agent Harness 如何学习：状态读写策略与运行代码演化</h2>
-    <p class="desc">让 Agent 学会何时读写状态，与让系统修改 Harness 代码，是两种学习任务。文章进一步区分失败定位与恢复决策：检测到异常不等于应该介入，还要比较 rescue 与 harm。</p>
+    <p class="desc">让 Agent 学会何时读写状态，与让系统修改 Harness 代码，是两类不同的学习任务。文章进一步区分失败定位与恢复决策：检测到异常不等于应当介入，还需对比恢复动作的挽救收益（rescue）与误伤代价（harm）。</p>
     <div class="badges mono">
       <span class="badge date">2026-08-09</span>
       <span class="badge revised">修订 2026-10-04</span>
@@ -537,7 +537,7 @@ footer a:hover { color: var(--text); }
       <span class="idx mono">B016 / 2026-08-23</span>
     </div>
     <h2>全双工语音 Agent 评测：从播放边界到长对话状态</h2>
-    <p class="desc">短轮次里输入、播放和打断都可能正确，系统仍会在长对话中因 KV 锚点驱逐、持久记忆未更新或连续参与失配而失效。文章用三本逐切点账和版本化 session snapshot 分层定位这些失败。</p>
+    <p class="desc">短轮次里输入、播放和打断都正常，系统仍可能在长对话中因首 KV 锚点驱逐、持久记忆未更新或连续流参与失配而崩溃。文章用单切点三本账和跨切点会话快照分层定位这些故障。</p>
     <div class="badges mono">
       <span class="badge date">2026-08-23</span>
       <span class="badge revised">修订 2026-11-01</span>
@@ -564,7 +564,7 @@ footer a:hover { color: var(--text); }
       <span class="idx mono">B018 / 2026-09-06</span>
     </div>
     <h2>Agent 执行经验：复用粒度与部署条件</h2>
-    <p class="desc">综合 7 篇 2026 年研究，区分精确 replay、参数化操作、程序族先验与重新规划，说明经验写回为什么要先过归因、收敛和生效三道门。核心结论是：程序族只适合共享解题骨架但局部绑定会变化的相关任务，不是全局文档或逐任务轨迹的通用替代品。</p>
+    <p class="desc">区分精确重放、参数化操作、程序族先验与重新规划四档经验粒度，说明经验写回为何要先过归因、收敛和生效三道门：程序族只适合共享解题骨架但局部绑定变化的同类任务，不能当作全局文档或单次轨迹的通用替代。</p>
     <div class="badges mono">
       <span class="badge date">2026-09-06</span>
       <span class="badge sources">7 sources</span>
@@ -603,7 +603,7 @@ footer a:hover { color: var(--text); }
       <span class="idx mono">B021 / 2026-09-20</span>
     </div>
     <h2>工具调用错误的归因顺序：先定位监督缺口，再选择 SFT 或 RL</h2>
-    <p class="desc">工具调用失败不只是一道 SFT / RL 选择题。文章沿示范分布、动作后果、工具必要性、层级 credit 与调用结构定位缺失的训练信号，并给出可回读的实验对照项。</p>
+    <p class="desc">工具调用失败不只是一道 SFT 与 RL 的二选一。文章沿示范分布、动作后果、工具必要性、调用内层级信用与调用结构逐层定位缺失的监督信号，并给出对应的诊断与消融对照项。</p>
     <div class="badges mono">
       <span class="badge date">2026-09-20</span>
       <span class="badge sources">5 sources</span>
@@ -737,7 +737,7 @@ footer a:hover { color: var(--text); }
       <span class="idx mono">B008 / 2026-07-05</span>
     </div>
     <h2>Agent 长期记忆：更新过时事实，保留可追溯证据</h2>
-    <p class="desc">用户更新了计划，旧记忆却仍约束下一步；摘要保留结论，却丢掉工具结果和文件位置。文章比较过时事实处理、可见内容选择与来源追踪，不把这些能力强行合成一种已验证架构。</p>
+    <p class="desc">用户改了计划，旧记忆却仍在约束下一步；摘要留住了结论，却丢了工具输出和文件定位。文章分别比较过时事实更新、上下文筛选与原始证据回溯的机制与适用条件。</p>
     <div class="badges mono">
       <span class="badge date">2026-07-05</span>
       <span class="badge sources">12 sources</span>

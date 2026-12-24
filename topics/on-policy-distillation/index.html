@@ -60,11 +60,11 @@ footer { max-width: 850px; margin: auto; padding: 20px 28px 32px; border-top: 1p
   <div class="eyebrow">方向专题</div>
   <article>
 <h1 id="在线蒸馏-opd-抗遗忘-能力合并与训练失效">在线蒸馏 OPD：抗遗忘、能力合并与训练失效</h1>
-<p>理解 OPD 的学生采样、OPSD 的特权信息和师生匹配，可以先读 <a href="../../briefs/on-policy-distillation/">《OPD 与 OPSD：学生采样、特权信息与抗遗忘边界》</a>。它从 OPSD 原论文的双条件策略出发，再比较 current-student refresh 与 initial-student cache、抗遗忘观察、高概率 token 匹配和 loss 下降却没有效果的情形，说明 on-policy rollout 何时是优势、何时会把低匹配 pair 推得更离 teacher。</p>
+<p>理解 OPD 的学生采样、OPSD 的特权信息和师生分布匹配，可以先读 <a href="../../briefs/on-policy-distillation/">《OPD 与 OPSD：学生采样、特权信息与抗遗忘边界》</a>。它从 OPSD 原论文的双条件策略出发，对比实时刷新轨迹与缓存初始轨迹、语言风格差与短答可达性、FKL/RKL 散度分工以及跨容量蒸馏下原有掌握题目的退化，说明学生自采样何时占优、何时又会把初始重叠度低的组合越推越偏离 teacher。</p>
 <h2 id="为领域模型继续叠加能力">为领域模型继续叠加能力</h2>
 <p><a href="../../briefs/capability-merge-distillation/">《用 OPD 给领域后训练模型继续叠加能力：组件已有先例，组合仍待验证》</a> 面向已有业务模型的增量训练：从当前领域模型继续，还是回到通用后训练模型重新合入能力？文章按学生起点和旧能力保留方式比较先例；完整组合与两条路径的直接对比仍待验证。</p>
 <h2 id="区分学生离域-教师偏差与训练控制问题">区分学生离域、教师偏差与训练控制问题</h2>
-<p><a href="../../briefs/opd-training-pathologies/">《OPD 失效诊断：学生离域、教师偏差与旧轨迹》</a> 适合训练已经运行、但曲线与任务效果脱节时阅读。它先检查 rollout 是否该持续刷新，再把 feedback loop 拆成 signal-to-update 的 conversion 与 update-to-rollout 的 broadcast，区分 student state 覆盖、teacher 差分、learning signal 衰减和算力口径。训练曲线能下降，不代表下一轮 rollout 或端到端 compute 已经变好。</p>
+<p><a href="../../briefs/opd-training-pathologies/">《OPD 失效诊断：学生离域、教师偏差与旧轨迹》</a> 适合训练已经跑起来、但损失曲线与下游表现脱节时阅读。它先检查轨迹是否该持续刷新，再把训练闭环拆为“监督转参数更新（conversion）”与“参数更新回传下一轮采样（broadcast）”两步，区分状态覆盖、教师偏差、学习信号衰减与端到端算力口径。训练损失下降，不代表下一轮采样轨迹或同算力收益已经变好。</p>
 <h2 id="采样多遍复用-单步目标解耦与多专家跨深度合并">采样多遍复用、单步目标解耦与多专家跨深度合并</h2>
 <p><a href="../../briefs/opd-target-projection-and-mopd/">《OPD 与多专家合并的三个机制修正：轨迹多遍复用、局部目标解耦与跨深度融合》</a> 面向需要压低采样开销、细化逐 token 目标或把多个同源 RL 专家合回单一学生的阶段。它从 OPD <code>0.98</code> 的跨批梯度余弦与锚定多遍重算出发，拆开 on-policy 正向修正的 <code>exp(-a)</code> 尾界、语义类内残差、<code>Q2</code> 分叉点续写倾斜与特权步级信念折现，再比较同构多专家合并中的离线权重合并热启、已验证正例负优势折半与高损中间层动态融合。</p>
 <p>四篇分别用于理解基础机制、选择增量叠加路径、排查训练失稳和升级采样/目标/多专家合并算子；第一篇回答 OPSD 与特权风格差是什么，第三篇排查训练闭环何处失真，第四篇给出单教师提效与同源多专家 MOPD 的具体改造项。</p>

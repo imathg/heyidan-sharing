@@ -304,6 +304,15 @@ h1.brief-title {
 }
 
 /* ---------- Tables ---------- */
+.body .table-wrap {
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  margin: 16px 0 20px;
+  max-width: 100%;
+}
+.body .table-wrap table {
+  margin: 0;
+}
 .body table {
   width: 100%;
   border-collapse: collapse;
@@ -431,6 +440,8 @@ footer.brief-foot a:hover { color: var(--text); }
   .body h2 { font-size: 18px; padding-left: 0; }
   .body h2::before { display: none; }
   .body table { font-size: 12.5px; }
+  .body th, .body td { padding: 7px 9px; }
+  .body td code, .body th code { white-space: normal; word-break: break-word; }
 }
 </style>
 </head>
@@ -488,21 +499,21 @@ footer.brief-foot a:hover { color: var(--text); }
 <!-- domain: claude-code-ecosystem -->
 <!-- edition_date: 2026-10-18 -->
 <p>任务做到一半，需要换模型、开新会话，或者交给另一个 Agent。通常会留一段总结，或者把完整聊天记录交过去。下一位读完了，却未必知道：代码改到哪里了？哪些结论有依据？还有什么没完成？哪些操作不能再做一次？</p>
-<p><span class="claim claim-self">本文归纳</span> <strong>交接要让下一个 Agent 从当前结果继续工作。</strong> 为此，需要留下实际成果、结论依据、未完成事项和操作边界，再由接收方验证自己能否继续。历史记录是辅助材料，多少不是成功标准。</p>
+<p><span class="claim claim-self">本文归纳</span> <strong>交接要让下一个 Agent 从当前结果继续工作。</strong> 为此，需要留下实际成果、结论依据、未完成事项和操作边界，再由接收方验证自己能否继续。历史记录只是辅助材料，留多留少不是成功标准。</p>
 <h2 id="多给历史-不一定更好">多给历史，不一定更好</h2>
 <p><span class="claim claim-paper">论文</span> <a href="#ref-ganz2026">The Handoff Tax</a> 在 Claude 和 GPT 模型族内分别测试编程任务的中途切换。实验比较完整保留、压缩和删除执行记录，始终保留仓库改动。</p>
 <p>从低能力模型切到高能力模型时，完整记录只能追回不到一半的质量差距，还增加了成本；减少旧记录反而更好。反过来，高能力模型完成困难推理后再降档，删掉它的记录又会损害质量。</p>
 <p>这说明执行记录既能留下有用发现，也可能延续原来的错误思路。<span class="claim claim-self">本文归纳</span> 已经改好的代码应由仓库保存，关键发现应注明依据；搜索过程是否要带过去，要看它对下一步有没有帮助。</p>
-<p>完整规格也不保证通用。<span class="claim claim-paper">论文</span> <a href="#ref-grynets2026">Specification Portability</a> 在 Oracle→PostgreSQL 迁移中发现，同一份规格给不同 Agent，结果差异很大。其中，Gemini 直接使用 Kiro 生成的规格时，SQL 语法有效率只有 2.33%。重写在该配置下有帮助，压缩却没有普遍收益；按质量与成本权衡，检索式读取是 Gemini 和 Copilot 各自最优策略集合中唯一共同的策略。</p>
+<p>完整规格也不保证通用。<span class="claim claim-paper">论文</span> <a href="#ref-grynets2026">Specification Portability</a> 在 Oracle→PostgreSQL 迁移中发现，同一份规格给不同 Agent，结果差异很大。其中，Gemini 直接使用 Kiro 生成的规格时，SQL 语法有效率只有 2.33%。重写在该配置下有帮助，压缩却没有普遍收益；综合权衡质量与成本，检索式读取是唯一同时进入 Gemini 和 Copilot 帕累托最优集合的策略。</p>
 <p>这只是数据库迁移中的结果，但足以提醒：<strong>文档写得完整，不等于另一个 Agent 能用好。</strong></p>
 <h2 id="留下成果-也留下结论的依据">留下成果，也留下结论的依据</h2>
 <p>接收方首先需要知道工作现在是什么样，而不是只知道上一位做过什么。</p>
-<p><span class="claim claim-paper">论文</span> <a href="#ref-zou2026">StateHarness</a> 持续记录当前问题、假设、发现、决定、相关文件和未完成工作，配合运行提示与独立诊断会话。它在三个编程评测中改善了多项指标。例如，ChainSWE 的修复率从 35.1% 升到 39.5%，遗留问题从 60 项降到 43 项；但原本通过、后来失败的回归也增加了。记录状态有助于继续工作，不能替代回归检查，收益也不能归因于某一个字段。</p>
-<p>总结还会带来另一种风险：把猜测写得像事实。<span class="claim claim-paper">论文</span> <a href="#ref-min2026">Prune the Summary, Not the History</a> 分析一种常用压缩器时发现，83% 的失败运行可追溯到执行了某条总结内容，其中多数没有环境输出支持。检查条目能否回到环境输出或先前总结、删除无来源条目后，两个 Agent 模型在 AppWorld 和 OfficeBench 上的跨运行可靠性提高了 2.1%–8.9%，未增加 Agent 的 token 用量。</p>
+<p><span class="claim claim-paper">论文</span> <a href="#ref-zou2026">StateHarness</a> 持续记录当前问题、假设、发现、决定、相关文件和未完成工作，配合运行提示与独立诊断会话。它在三个编程评测中改善了多项指标。例如，ChainSWE 的修复率从 35.1% 升到 39.5%，遗留问题从 60 项降到 43 项；但原本通过、修改后反而失败的回归错误也增加了。记录状态有助于继续工作，却不能替代回归检查，整体收益也无法单独归因到某一个字段。</p>
+<p>总结还会带来另一种风险：把猜测写得像事实。<span class="claim claim-paper">论文</span> <a href="#ref-min2026">Prune the Summary, Not the History</a> 分析一种常用结构化压缩器时发现，83% 的失败运行可追溯到模型采信并执行了总结中的某条内容，而其中多数并没有环境输出支持。逐条核对总结能否追溯到环境输出或更早的总结、删去无来源条目后，两个 Agent 模型在 AppWorld 和 OfficeBench 上的跨运行可靠性提高了 2.1%–8.9%，且未增加 Agent 的 token 用量。</p>
 <p><span class="claim claim-self">本文归纳</span> 因此，交接时要分清“观察到了什么”和“据此推测了什么”。比如，“测试已通过”应能回查测试结果；“问题可能出在缓存”可以保留，但要标为待验证假设。总结能帮助定位依据，不能替依据作证。</p>
 <h2 id="接收方怎么读-也会影响结果">接收方怎么读，也会影响结果</h2>
 <p>相同材料，换一种呈现方式，Agent 可能就不会用了。</p>
-<p><span class="claim claim-paper">论文</span> 一项<a href="#ref-nie2026">状态表示实验</a>在确定性工具任务中发现：经过精简状态训练的 1.7B 模型，在 16 步流程测试中，三个训练种子都完成了精简视图下的 50/50 个任务；切到完整视图后，却都是 0/50。提示哪些信息相关能缓解问题，但未消除差距。另一组 ScienceWorld 实验又显示，精简状态训练能同时改善两种视图。论文没有完全分离信息删减与其他呈现变化，不能据此认定精简总比完整好。</p>
+<p><span class="claim claim-paper">论文</span> 一项<a href="#ref-nie2026">状态表示实验</a>在确定性工具任务中发现：经过精简状态训练的 1.7B 模型，在 16 步流程测试中，三个训练种子都完成了精简视图下的 50/50 个任务；切到完整视图后，却都是 0/50。在上下文中提示哪些信息相关可以缓解退化，但并未消除差距。另一组 ScienceWorld 实验又显示，精简状态训练能同时改善两种视图。论文没有完全分离信息删减与其他呈现变化，不能据此认定精简总比完整好。</p>
 <p>Agent 的行为也有差别。<span class="claim claim-paper">论文</span> <a href="#ref-sourati2026">Same Context, Different Agents</a> 比较七个模型、1,514 个数据任务：有的习惯调查，有的未查看数据就回答，有的过早放弃。同一种上下文方法可能帮助一组、损害另一组。例如，多 Agent 编排让调查型 Agent 过度自信，准确率损失 5 个百分点；压缩则让它们重复步骤。</p>
 <p><span class="claim claim-self">本文归纳</span> 所以，交接材料要说明给谁用、怎么读：直接读取、按需检索，还是转换成它熟悉的结构。选择取决于接收方和任务，不能只按模型名固定，更不能统一压缩到某个字数就算完成。</p>
 <h2 id="怎样确认交接成功">怎样确认交接成功</h2>
@@ -599,8 +610,8 @@ footer.brief-foot a:hover { color: var(--text); }
 </svg>
 </figure>
 <p>消息、上传等外部操作尤其要交代清楚：未尝试、成功、明确失败、结果不确定，需要的后续动作不同。调用超时或回执丢失时，应先核对外部对象；不能把“不知道是否成功”写成“没成功”，再自动执行一次。其他 Agent 正在修改的文件，也不能仅凭一份交接文档就接手覆盖。</p>
-<p>切换也不必等到失败。<span class="claim claim-paper">论文</span> <a href="#ref-li2026hma">Humanize MLE Agents</a> 让两个 Agent 共用工作区，限定每个会话的实验次数，再重置上下文。在 75 个 MLE-bench 任务上，六个配置、五组异构 Agent 搭配平均比组成它们的基线高 6.4 个百分点的获奖率。这支持在成果已落入共享工作区时，把轮换作为工作流的一部分；并不证明固定轮换频率适用于所有任务或有外部副作用的流程。</p>
-<p>训练方法 <span class="claim claim-paper">论文</span> <a href="#ref-li2026vhgpo">VH-GPO</a> 提供了一个有限类比：教师修复学生的失败后，在有限搜索预算内寻找最早经独立结果确认、学生可以继续成功的位置，再交还控制权。训练有环境验证器，目标是让成功的后续轨迹由学生生成，不能直接套到生产交接；它提示我们，交接时点应看下一位能否继续，而不只看上一位认为自己做完了多少。</p>
+<p>切换也不必等到失败。<span class="claim claim-paper">论文</span> <a href="#ref-li2026hma">Humanize MLE Agents</a> 让两个 Agent 共用工作区，限定每个会话的实验次数，到点重置上下文。在 75 个 MLE-bench 任务、六种配置与五组异构 Agent 搭配上，轮换组合的获奖率比各自单跑基线平均高出 6.4 个百分点。这说明当成果已经落入共享工作区时，可以把定期轮换作为工作流的一部分；但并不证明固定轮换频率适用于所有任务，尤其不适用于带外部副作用的流程。</p>
+<p>训练方法 <span class="claim claim-paper">论文</span> <a href="#ref-li2026vhgpo">VH-GPO</a> 提供了一个有限类比：教师修复学生的失败后，会在有限搜索预算内找出学生最早能接手并经独立结果确认跑通的交接点，再交还控制权。这类训练依赖现成的环境验证器，目标也是让学生自己生成成功的后续轨迹，不能直接照搬到生产交接；但它提示我们，交接时点应看下一位能否接着做通，而不只看上一位认为自己做完了多少。</p>
 <p><span class="claim claim-self">本文归纳</span> 最终要留下的，是下一步所依赖的成果、依据和边界。<strong>交接是否成功，要看接收方能否在不越权、不重复外部操作、且能检查后果的前提下继续工作。</strong></p>
 <h2 id="reference">Reference</h2>
 
@@ -699,6 +710,15 @@ footer.brief-foot a:hover { color: var(--text); }
 (function () {
   // Build TOC from H2 inside .body
   var body = document.getElementById('brief-body');
+  if (body) {
+    body.querySelectorAll('table').forEach(function (tbl) {
+      if (tbl.parentElement && tbl.parentElement.classList.contains('table-wrap')) return;
+      var wrap = document.createElement('div');
+      wrap.className = 'table-wrap';
+      tbl.parentNode.insertBefore(wrap, tbl);
+      wrap.appendChild(tbl);
+    });
+  }
   var tocList = document.getElementById('toc-list');
   if (!body || !tocList) return;
   var headings = body.querySelectorAll('h2');

@@ -304,6 +304,15 @@ h1.brief-title {
 }
 
 /* ---------- Tables ---------- */
+.body .table-wrap {
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  margin: 16px 0 20px;
+  max-width: 100%;
+}
+.body .table-wrap table {
+  margin: 0;
+}
 .body table {
   width: 100%;
   border-collapse: collapse;
@@ -431,6 +440,8 @@ footer.brief-foot a:hover { color: var(--text); }
   .body h2 { font-size: 18px; padding-left: 0; }
   .body h2::before { display: none; }
   .body table { font-size: 12.5px; }
+  .body th, .body td { padding: 7px 9px; }
+  .body td code, .body th code { white-space: normal; word-break: break-word; }
 }
 </style>
 </head>
@@ -668,6 +679,15 @@ footer.brief-foot a:hover { color: var(--text); }
 (function () {
   // Build TOC from H2 inside .body
   var body = document.getElementById('brief-body');
+  if (body) {
+    body.querySelectorAll('table').forEach(function (tbl) {
+      if (tbl.parentElement && tbl.parentElement.classList.contains('table-wrap')) return;
+      var wrap = document.createElement('div');
+      wrap.className = 'table-wrap';
+      tbl.parentNode.insertBefore(wrap, tbl);
+      wrap.appendChild(tbl);
+    });
+  }
   var tocList = document.getElementById('toc-list');
   if (!body || !tocList) return;
   var headings = body.querySelectorAll('h2');

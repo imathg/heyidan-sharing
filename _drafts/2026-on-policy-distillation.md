@@ -5,199 +5,197 @@
 <!-- revised_date: 2026-12-06 -->
 <!-- revision_note: 补入特权信号风格差与可达性拆解、FKL/RKL 散度理论及已会题退化实证，把设计选择与失效边界具体化。 -->
 
-`[论文]` [OPSD 原论文](#ref-opsd2026)（Zhao et al. 2026）提供了一个比“自己教自己”更精确的起点：student 只看问题并生成轨迹，teacher 在同一条 student prefix 上多看一份已验证参考答案，再把全词表分布作为密集监督。两者从同一模型出发，但论文实验中的 teacher 固定在初始策略，只有 student 更新；因此，它不是训练过程中始终共享参数的单模型自训练。
+`[论文]` [OPSD 原论文](#ref-opsd2026)（Zhao et al. 2026）把“自己教自己”拆成了更准确的双条件结构：student 只看问题并生成轨迹，teacher 在同一条 student 前缀上多看一份已验证的参考答案，并输出全词表分布作为密集监督信号。两者从同一初始模型出发，但论文实验将 teacher 固定在初始参数、只更新 student，因此并非单模型在训练全程共享参数的自训练。
 
-`[tech report]` [DeepSeek-V4](#ref-deepseek-v4) 与 [MiMo-V2-Flash](#ref-mimo) 又把 OPD 用于多个 specialist 的能力合并；`[论文]` [SDAR](#ref-sdar) 则把带 privileged skill 的 OPSD 接到 agent RL 上。`[本文归纳]` 这些材料共同说明 rollout 从哪一版 student 来、teacher 多看什么信息、每个 state 监督多少 token、采用哪类散度，都是相互耦合的设计变量。本文按这四个变量拆解现有方法，并结合多模态报告、多跳 RAG 与数学/代码对照实验，给出特权风格差、答案可达性、散度梯度景观与已会能力退化的实测边界：student rollout 本身既可能被持续刷新推离 teacher，也可能在强风格差、非答案负权重和 reverse-KL 零强迫下失真；现有证据支持按条件选择采样来源、散度与监督对象，而非把 OPD、OPSD 或任一种散度当成默认解。
+`[tech report]` [DeepSeek-V4](#ref-deepseek-v4) 与 [MiMo-V2-Flash](#ref-mimo) 进一步用 OPD 合并多个领域专家的能力，`[论文]` [SDAR](#ref-sdar) 则把挂载特权技能检索的 OPSD 接入 Agent RL。`[本文归纳]` 对比这些工作可以看到，轨迹从哪一版 student 采样、teacher 额外看什么信息、每个状态监督多少 token、选用哪种散度，四者彼此耦合：持续从更新后的 student 采样，虽能覆盖当前访问状态，却可能把初始重叠度低的组合越推越偏离 teacher；teacher 看到的额外信息若伴随强烈的语言风格差异、负权重集中落在答案外的解释文本上，或遇到 reverse-KL 在低概率区的梯度消失，监督反而会拉低下游表现。采样来源、散度方向与监督范围需要按师生初始分布和验证信号联合选型，不能把 OPD、OPSD 或某一种散度当成默认方案。
 
 > 正文每条 claim 都带 `[论文]` / `[tech report]` / `[个人实验]` / `[本文归纳]` 四档 tag 之一。tag 体系见 [本站约定](../../meta/#claim-tags)。
 
 ## OPSD 的核心不是“同一个模型”，而是同一条轨迹上的信息差
 
-`[论文]` [Self-Distilled Reasoner](#ref-opsd2026) 把同一个初始 LLM 实例化为两种条件策略。student 负责探索，teacher 负责在额外信息条件下评估；训练梯度只流经 student。
+`[论文]` [Self-Distilled Reasoner](#ref-opsd2026) 把同一个初始 LLM 实例化为两种条件策略：student 负责探索生成，teacher 负责在给定参考答案的条件下逐位置评估，训练梯度只流经 student。
 
 | 角色 | 可见上下文 | 训练中的状态 | 对轨迹的作用 |
 |---|---|---|---|
-| student | 问题 `x` | 持续更新 | 生成 on-policy rollout |
-| teacher | 问题 `x` + 已验证参考 `y*` | 论文实验中固定为初始策略 | 对同一条 student prefix 给出 token 分布 |
+| student | 问题 $x$ | 持续更新 | 生成 on-policy 轨迹 |
+| teacher | 问题 $x$ + 已验证参考答案 $y^*$ | 论文实验中固定为初始参数 | 在同一条 student 前缀上给出下一 token 分布 |
 
-这项设计把“会不会探索到有用 prefix”和“在这个 prefix 上能不能给出更好的下一 token 分布”分开。`[论文]` 在 Qwen3-1.7B 的 AIME24、AIME25、HMMT25 三项 Avg@12 上，论文报告 base 为 **37.1**、GRPO 为 **37.7**、OPSD 为 **43.4**；其效率对照使用每题 1 条 1,024-token OPSD rollout，而 GRPO baseline 使用每题 8 条、每条最多 16k token 的 rollout，并报告 OPSD 在 100 steps 内收敛。这个对照只说明论文设置下的样本与 token 效率，不能外推成通用算力倍率。
+这种拆法把“能否探索到有用前缀”和“在该前缀上能否给出更优的下一 token 分布”分离开来。`[论文]` 在 `Qwen3-1.7B` 的 AIME24、AIME25、HMMT25 三项 `Avg@12` 上，原论文报告 base 为 **37.1**、GRPO 为 **37.7**、OPSD 达 **43.4**；效率对照中，OPSD 每题仅采样 1 条 1,024-token 轨迹并在 100 步内收敛，而 GRPO 基线每题采样 8 条、单条最长 16k token。由于两组生成预算与采样配置不同，该对照反映的是论文设定下的样本与 token 效率，不能直接折算为通用算力倍率。
 
-`[论文]` 原论文的消融也说明 OPSD 不是只把参考答案塞进 prompt 就结束了：在其 Qwen3-1.7B AIME25 对照中，forward KL 优于 reverse KL 和 JSD；style token 的巨大 divergence 会压过数学 token 信号，因此需要 pointwise clipping；Qwen3-4B 对照中，full-vocabulary distillation 优于 sampled-token；把 rollout 从 1,024 延长到 4,096 token 也没有稳定增益。换言之，特权信息能制造密集监督，但信号怎样加权、teacher 是否固定、监督覆盖到哪些 token，仍然决定它是否可学。更完整的失效分析见[《OPD 失效诊断》](../opd-training-pathologies/)。
+`[论文]` 原论文的消融实验也表明，OPSD 并不是把参考答案塞进 prompt 就能生效：在 `Qwen3-1.7B` 的 AIME25 对照中，forward KL 优于 reverse KL 与 JSD；表面风格词上的巨大散度会淹没关键数学 token 的信号，必须做逐位置裁剪（pointwise clipping）；在 `Qwen3-4B` 对照中，全词表蒸馏优于仅监督采样 token；把轨迹从 1,024 延长到 4,096 token 也没有稳定收益。换言之，特权信息能制造密集监督，但梯度如何限幅、teacher 是否固定、监督覆盖多少词表，仍直接决定信号能否被学生吸收。更完整的闭环失稳分析见[《OPD 失效诊断》](../opd-training-pathologies/)。
 
 ## 特权信号什么时候才算有效监督：风格差与序列可达性
 
-`[论文]` OPSD 在数学推理里用 pointwise clipping 压过表面风格词的噪声，但 [AdaOPD](#ref-wan2026)（Cornell / Weill Cornell Medicine，Wan et al. 2026）证明，在多模态领域蒸馏中，语言风格差可以直接把整条训练压垮。当把胸部 X 光报告专家 `UniRG-CXR-8B` 蒸馏到通用小模型 `Qwen3-VL-2B-Instruct` 时，标准 OPD 在几步内退化为重复复读，MIMIC-CXR（3 seeds）的 `1/RadCliQ` 跌至 **0.726**（截断率 `22.4%`，4B 学生更是达到 `66.9%` 截断率），反而落后于 Offline KD（`0.841`）；而蒸馏语言风格更接近的推理 VQA 教师 `MediX-R1-8B` 时却不会崩塌。
+`[论文]` OPSD 在数学推理里靠逐位置裁剪压住了表面风格词的噪声，但 [AdaOPD](#ref-wan2026)（Cornell / Weill Cornell Medicine，Wan et al. 2026）证明，在多模态领域蒸馏中，语言风格差异足以在几步内拖垮整轮训练。将胸部 X 光报告专家 `UniRG-CXR-8B` 蒸馏到通用小模型 `Qwen3-VL-2B-Instruct` 时，标准 OPD 迅速退化为原地复读：MIMIC-CXR（3 个随机种子）的 $1/\mathrm{RadCliQ}$ 跌至 **0.726**（截断率 22.4%，4B 学生截断率更达 66.9%），反而不如离线知识蒸馏（0.841）；换成语言风格接近学生的推理 VQA 教师 `MediX-R1-8B` 时则不会崩塌。
 
-作者在同一条 student prefix 上额外做了一次**不给图像**的 teacher 前向传播，把 token penalty 拆为视觉证据贡献 `e` 与残余语言风格差 `g`：报告教师在新词上的平均风格差高达 **3.05 nats/token**（视觉证据贡献 `-0.44`），而重复 4-gram 的风格惩罚只有 `+0.30 nats/token`。结果模型只要原地复读就能压低 OPD loss，造成“数值降、报告毁”。`[论文]` [AdaOPD](#ref-wan2026) 据此按实测风格差动态混合 teacher 输出上的 SFT 与 OPD：当差距高于阈值（2B 设为 `τ=1`、4B 为 `τ=0`）时提高 SFT 权重拉齐语言形式，差距收敛后平滑退回纯 OPD。在 `Qwen3-VL-2B`（3 seeds）下，AdaOPD 在 MIMIC-CXR 与 IU X-ray 上分别达到 **0.931** 与 **1.950** 的 `1/RadCliQ`，在双教师和继续给 VQA 学生加挂报告能力时也能保住 VQA 精度（PMC-VQA `49.5%` / `49.8%`）。不过该方法要求师生共享 tokenizer，且阈值仍需按模型规模验证。
+作者在同一条 student 前缀上额外做了一次**隐去图像输入**的 teacher 前向传播，把每个 token 的惩罚拆解为视觉证据贡献 $e$ 与残余语言风格差 $g$：报告教师在新生成词上的平均风格差高达 **3.05 nats/token**（视觉证据贡献为 $-0.44$），而对重复 4-gram 的风格惩罚只有 $+0.30\text{ nats/token}$。于是模型只要原地重复上文就能大幅压低 OPD loss，导致训练损失持续下降、生成的报告却彻底崩坏。`[论文]` [AdaOPD](#ref-wan2026) 据此按无图前向测得的风格差，动态混合 teacher 输出上的 SFT 与 OPD：当风格差高于阈值（2B 设 $\tau = 1$，4B 设 $\tau = 0$）时提高 SFT 权重先拉齐表述形式，差距收敛后再平滑退回纯 OPD。在 `Qwen3-VL-2B`（3 个随机种子）下，AdaOPD 在 MIMIC-CXR 与 IU X-ray 上的 $1/\mathrm{RadCliQ}$ 分别达到 **0.931** 与 **1.950**；在双教师蒸馏或给 VQA 学生增量补充报告能力时，也能保住原有 VQA 准确率（PMC-VQA 49.5% / 49.8%）。该方法要求师生共享 tokenizer，且阈值 $\tau$ 仍需按模型规模重新标定。
 
-`[论文]` 在有明确证据输入的文本推理里，问题同样不只是“风格”。[Huang et al.](#ref-huang2026)（中科院自动化所 + UCAS，2026）在多跳 RAG（HotpotQA、2WikiMultiHopQA、MuSiQue）中对照“仅给答案”与“金标证据+答案”两种 privileged teacher：加入金标证据后，teacher 在 782 条配对轨迹上挑选正确答案的准确率确实升至 **60.36%**（随机挑选 `56.14%`，`+4.22 pp`），但在完全同学生（`Qwen3-14B` LoRA）、同检索文档与同预算下，3-seed 完整开发集的 HotpotQA F1 反而下降 **2.05 个点**（`69.33% -> 67.28%`）；单 seed 跨家族对照的 `Llama-3.2-3B` 在 MuSiQue 上也掉 `5.88 F1`。
+`[论文]` 即使在文本证据明确的推理任务里，阻碍特权监督生效的也不只是表面文风。[Huang et al.](#ref-huang2026)（中科院自动化所、国科大，2026）在多跳 RAG（HotpotQA、2WikiMultiHopQA、MuSiQue）中对比了“仅给答案”与“金标证据 + 答案”两种特权 teacher：加入金标证据后，teacher 在 782 组配对轨迹中挑出正确答案的准确率确实升至 **60.36%**（随机挑选为 56.14%，高出 4.22 个百分点）；但固定同一学生模型（`Qwen3-14B` LoRA）、同一批检索文档和训练预算后，HotpotQA 完整开发集（3 个随机种子均值）的 F1 反而下降 **2.05 个点**（$69.33\% \to 67.28\%$），跨家族的 `Llama-3.2-3B`（单种子）在 MuSiQue 上也下降了 5.88 个点。
 
-原因在于**特权判断改善 ≠ 被更新的 student token 收到正确梯度**，中间隔着三道断点：
+问题出在**特权教师挑得更准，不等于学生采样到的 token 能收到正向梯度**，两者之间隔着三道损耗：
 
-| 断点维度 | 论文实测现象（HotpotQA / 多跳 RAG） | 对 OPD 监督的直接含义 |
+| 损耗环节 | 论文实测现象（HotpotQA / 多跳 RAG） | 对 OPD 监督的直接影响 |
 |---|---|---|
-| Reachability（可达性） | 仅采样 32 token 时金标答案出现率只有 `69.3%`，拉长到 128 token 升至 `81.1%` | 学生自己采不到有效答案路径时，特权 teacher 再准也只能对着错误轨迹评分 |
-| Projection（短答投影） | 128 token rollout 里虽有答案片段，能抽成精确短答的只占 **47.3%** | 长解释与目标答案形态错位，监督难聚焦到关键判别片段 |
-| Compatibility（信用兼容） | 在 472 条被 teacher 挑中的正确轨迹上，**57.63%** 的答案 span 和 **78.18%** 的整条轨迹净权重为负，其中 **89.42%** 负权重落在答案之外的解释文本 | 整句对、但解释用词偏离 teacher 风格，导致 OPD 反而惩罚正确答案 |
+| Reachability（答案可达性） | 仅采样 32 token 时金标答案出现率为 69.3%，延长到 128 token 升至 81.1% | 学生自己采不到包含答案的路径时，特权 teacher 再准也只能在错误轨迹上打分 |
+| Projection（短答可抽取性） | 128-token 轨迹即使包含答案线索，能抽取成精确短答的仅占 **47.3%** | 冗长解释与目标短答形态错位，监督信号难以聚焦到关键判别词 |
+| Compatibility（梯度方向兼容） | 在 teacher 挑中的 472 条正确轨迹里，**57.63%** 的答案片段和 **78.18%** 的整条轨迹净权重为负，且 **89.42%** 的负权重落在答案之外的解释文本上 | 最终答案虽对，但解释措辞偏离 teacher 习惯，导致 OPD 总体上仍在惩罚正确轨迹 |
 
-`[论文]` 当作者让 OPD 与 SFT 在完全相同的标准短答序列上算梯度时，四套数据集 36–37/37 层的层间梯度一致差立刻收窄 **93.8%–99.3%**；单纯对 reward 做标准化/中心化调尺（reward rescaling）无法逆转答案-only 与全证据 teacher 的排序。在 Qwen 检索对照下，对应的干预 `ASA-OPD` 通过抽取短答并保留双教师一致支持 token，在 HotpotQA、2Wiki、MuSiQue 上分别比同更新比例随机门控高出 `14.21`、`14.62`、`7.37` F1，但在短答案封闭集 QASC 上反而低 `1.65` F1。需要注意的是，`ASA-OPD` 改变了实际评分序列，且抽取失败时会回退到参考答案做有监督训练，仍只验证于抽取式多跳问答而非开放长生成。
+`[论文]` 当作者改让 OPD 与 SFT 在同一段标准短答序列上计算梯度时，四套数据集中全部 37 层里有 36 至 37 层的梯度方向差异收窄了 **93.8%–99.3%**；而单纯对奖励做标准化或中心化缩放（reward rescaling），无法扭转“金标证据 + 答案”教师弱于“仅给答案”教师的倒挂。在 Qwen 检索对照下，作者提出的 `ASA-OPD` 先从轨迹中抽取短答，再仅保留两位特权教师一致支持的 token 更新，在 HotpotQA、2Wiki、MuSiQue 上分别比相同更新比例的随机门控高出 14.21、14.62、7.37 个 F1 点，但在封闭短答集 QASC 上低 1.65 个点。需要注意，`ASA-OPD` 改写了实际参与评分的序列，且抽取失败时会回退到参考答案做有监督训练，目前仅在抽取式多跳问答中验证，未覆盖开放式长文本生成。
 
-`[本文归纳]` 两项工作共同收敛出一个边界：teacher 看到的额外信息，只有穿过语言形式、序列可达性与关键 token 信用兼容这三层过滤后，才能转成学生可用梯度；信息更多但与学生表达载体不兼容时，privileged teacher 在原生 student rollout 上的净效果可以是负的。
+`[本文归纳]` 这两项实验指出了特权监督生效的共同前提：teacher 多看到的信息，必须同时满足表述风格可对齐、学生能采样到目标答案、且负向惩罚不误伤正确轨迹的解释部分；当额外信息与学生当前的表达分布不兼容时，信息更丰富的特权教师在原生 student 轨迹上反而可能带来负收益。
 
 ## Minimal Code Editing 实验
 
-`[个人实验]` 出处：[@nrehiew_](#ref-nrehiew2026) 在 X 长文里设计的个人实验任务「Minimal Code Editing」：给定 buggy function，目标是只修 bug，并尽量少改其他代码。他先训练两个 teacher：
+`[个人实验]` [@nrehiew_](#ref-nrehiew2026) 在一篇博客长文中设计了「Minimal Code Editing」对照实验：给定含 bug 的函数，要求模型修好 bug 并尽量少改动其余代码。作者先分别用 SFT 和 RL 训练出两个 teacher：
 
-| Teacher  | 任务表现 | 通用代码 benchmark (LiveCodeBench) |
-|----------|----------|-------------------|
-| SFT      | 学会     | 明显退化（catastrophic forgetting） |
-| RL       | 学会     | 几乎不退化         |
+| Teacher | 任务表现 | 通用代码基准（LiveCodeBench） |
+|---|---|---|
+| SFT | 学会 | 明显退化（灾难性遗忘） |
+| RL | 学会 | 几乎不退化 |
 
-然后用这两个 teacher 各自做 OPD，观察 student 的结果：
+随后用这两个 teacher 各自做 OPD，观察 student 的表现：
 
-| 路径                   | 任务表现             | 通用代码 benchmark   |
-|------------------------|----------------------|---------------------|
-| SFT teacher → OPD student | 略超 RL teacher       | 几乎不退化           |
-| RL teacher → OPD student  | 略超 RL teacher       | 几乎不退化           |
+| 路径 | 任务表现 | 通用代码基准 |
+|---|---|---|
+| SFT teacher → OPD student | 略超 RL teacher | 几乎不退化 |
+| RL teacher → OPD student | 略超 RL teacher | 几乎不退化 |
 
 > 即使 SFT teacher 自己在通用代码上已经退化，从它蒸出来的 OPD student 仍然不退化。
 
-`[本文归纳]` 这个对照说明，teacher 的通用能力退化并不必然按同样方式传给 student。作者将学生自身生成的训练轨迹视为重要解释；但上述对照并未独立消融所有变量，不能排除训练目标、更新幅度和任务配置的影响。
+`[本文归纳]` 这组对照表明，teacher 自身在通用任务上的退化未必会同样传给 OPD student。作者将其归因于训练轨迹始终由 student 自己采样生成；不过该实验未对目标函数、更新步幅和任务分布做独立消融，不能排除这些因素的影响。
 
 <a id="几何视角-on-policy-data-自带-kl-minimal-约束"></a>
 
 ## 学生采样与抗遗忘：已有观察及外推边界
 
-`[论文]` [RL's Razor](#ref-shenfeld2025)（MIT Improbable AI，Shenfeld et al. 2025）给出几何机制：
+`[论文]` [RL's Razor](#ref-shenfeld2025)（MIT Improbable AI，Shenfeld et al. 2025）从几何角度解释了在线 RL 为何遗忘更少：
 
 > 在所有能够解决新任务的策略中，policy gradient 隐式偏向其中「和当前策略 KL 最近」的那一个。
 
-该论文研究在线 RL 的隐式偏置，并在 LLM 与机器人 foundation model 设置中比较策略 KL 距离与遗忘。它为理解在线采样提供了理论参照，但不是对任意 OPD 更新的硬约束：不能由此推导每一步 OPD 都停留在固定 KL 邻域，或一定保留旧能力。
+该工作在 LLM 与机器人基座模型上比较了策略 KL 距离与旧能力保留率，可作为理解在线采样的理论参照，但并不是对任意 OPD 更新的逐步硬约束，不能由此推导每一步 OPD 都停留在固定 KL 邻域内或必定保留旧能力。
 
-`[论文]` [Dong Nie 2026](#ref-nie2026)（独立研究者，arXiv:2605.22731）从 state distribution 的角度写了同一件事：
+`[论文]` [Dong Nie 2026](#ref-nie2026)（独立研究者，arXiv:2605.22731）从训练状态分布的来源对比了三类后训练范式：
 
-| 方法 | 训练 state 来源 |
-|------|----------------|
-| SFT  | 外部固定数据集 |
-| RL   | 当前模型 induced |
-| OPD  | 当前模型 induced（student 端） |
+| 方法 | 训练状态分布来源 |
+|---|---|
+| SFT | 外部固定数据集 |
+| RL | 由当前模型采样生成 |
+| OPD | 由当前 student 采样生成 |
 
-`[本文归纳]` OPD 在 student 自己访问的 prefix 上接受 teacher 监督，这与离线拟合 teacher 固定轨迹不同；但它并不自动等同于不遗忘。
+`[本文归纳]` OPD 在 student 实际访问到的前缀上接受 teacher 监督，避免了离线拟合外部固定轨迹的分布偏移，但这并不自动等于不会遗忘。
 
-`[论文]` [SSA](#ref-liu2026)（四川大学 + 华科 + 京东零售，Liu et al. 2026）在可验证数学推理上给出了直接的反面实测：固定学生为 `Qwen3-1.7B` 在 `DAPO-Math-17K` 上向 `Qwen3-4B-RL`、`8B-RL`、`32B-RL` 做标准 OPD 时，随着 teacher 规模增大、师生分布裂口拉宽，学生在 7 个未见测试集上**原本已稳会题**（初始 12 次采样至少对 10 次）的**退化率依次升至 6.4% → 9.5% → 12.0%**，同时新题习得率从 `9.2%` 降至 `6.7%` 和 `5.7%`。
+`[论文]` [SSA](#ref-liu2026)（四川大学、华中科技大学、京东零售，Liu et al. 2026）在可验证数学推理上给出了直接反例：固定 `Qwen3-1.7B` 为学生，在 `DAPO-Math-17K` 上分别向 `Qwen3-4B-RL`、`8B-RL`、`32B-RL` 教师做标准 OPD。随着教师规模增大、师生分布差距拉宽，学生在 7 个未见测试集上**原本能稳定做对的题目**（初始 12 次采样至少答对 10 次），**退化率依次升至 $6.4\% \to 9.5\% \to 12.0\%$**，而新题习得率则从 9.2% 降至 6.7% 和 5.7%。
 
-原因在于 reverse-KL 隐式奖励在 `log π_T(y_t|c_t) < log π_S(y_t|c_t)` 时对学生轨迹施加无界负惩罚——哪怕这条轨迹最终给出了正确答案，teacher 也会因为自己偏好别的措辞而把学生原本可行的解法压掉。`[论文]` [SSA](#ref-liu2026) 用两条约束缓解该问题：只在结局验证正确（`R=1`）的轨迹上激活，并在 `log π_S > log π_T` 的冲突 token 上把负奖励衰减为有界饱和函数（`8B-RL -> 1.7B` 退化率由 `9.5%` 降至 `6.9%`，7 基准均分从 `27.5` 提至 `31.6`；在 `8B-RL -> 8B` 上结合 `R=1` 选择达到 `58.4`，高于未用 outcome 门控的 `42.6` 与 teacher `42.7`）。需要看清边界：SSA 强依赖可验证结局奖励 `R` 识别正确轨迹，对没有确定性 verifier 的开放生成任务暂不适用，且仅在非 thinking 的 Qwen3 数学设置上验证。
+根因在于 reverse-KL 的隐式奖励在 $\log \pi_T(y_t \mid c_t) < \log \pi_S(y_t \mid c_t)$ 时会对学生采样 token 施加无上界的负惩罚——哪怕整条轨迹最终算出了正确答案，只要学生的合法推导措辞不是 teacher 偏好的写法，原本可行的解题路径就会被压掉。`[论文]` [SSA](#ref-liu2026) 用两条约束缓解这一退化：仅在最终答案验证正确（$R = 1$）的轨迹上启用保护，并将 $\log \pi_S > \log \pi_T$ 冲突位置上的负奖励压缩为有界饱和函数（在 `8B-RL -> 1.7B` 上把原有掌握题目的退化率从 9.5% 压至 6.9%，7 榜均分从 27.5 提至 31.6；在 `8B-RL -> 8B` 上结合 $R = 1$ 筛选达到 58.4，高于未加结局门控的 42.6 与教师自身的 42.7）。该方案强依赖确定性结局奖励 $R$ 来识别正确轨迹，暂不适用于缺乏二值验证器的开放式生成，且实验仅覆盖非 thinking 模式的 Qwen3 数学任务。
 
-`[本文归纳]` 到这一步，关于“OPD 天然抗遗忘”的说法需要收紧：学生自采样只改变了“在哪儿更新”（state coverage），不保证“不伤及已会路径”；在师生冲突大的位置，仍然需要结合可验证信号或策略约束控制负向压制，至于不依赖 `R` 的联合实测仍有待补齐。
+`[本文归纳]` 因此，“OPD 天然抗遗忘”的说法需要收紧：学生自采样只改变了“在哪些状态上更新”，并不保证“不误伤原本做对的路径”；当师生分布冲突较大时，仍需借助可验证结局或负向惩罚限幅来保护既有能力，不依赖 $R$ 的通用防护方案尚待实证。
 
 ## 学生自己采样，不等于每一步都要刷新 rollout
 
-`[论文]` [Semi-OPD](#ref-semiopd2026) 保留 student-generated data，但把 rollout 固定为训练开始前由 initial student 生成的一次缓存；优化过程中，current student 的 log-prob 和 per-token advantage 仍会重算。它不是把 teacher 轨迹拿来做离线 SFT，而是在“轨迹是否随 student 更新”这一处与标准 OPD 做对照。
+`[论文]` [Semi-OPD](#ref-semiopd2026) 同样使用学生自己生成的轨迹，但把轨迹池固定为训练开始前由初始 student 采样的一次离线缓存；训练过程中，当前 student 的对数概率与逐 token 优势仍按最新参数实时重算。它并非拿 teacher 轨迹做离线 SFT，而是专门隔离“训练轨迹是否随 student 持续刷新”这一变量与标准 OPD 对照。
 
-论文比较了 **17 个** teacher–student pair，覆盖 Qwen3、DeepSeek-R1-Distill 与 Nemotron-Cascade-2。在其数学推理设置里，Semi-OPD 有 **14 个** pair 超过持续刷新 rollout 的 OPD，最高报告 **+13.6%** accuracy 与 **11.4×** training speedup；剩余 3 个 pair 的差距为 0.1%–2.6%。Semi-OPD 相对 OPD 的收益与 initial top-64 output-token overlap 呈负相关（Pearson `r=-0.73`）：初始 overlap 低时，持续从 evolving student 采样会让轨迹更贴近 current student，却可能更偏离 teacher；初始 overlap 高时，标准 OPD 才更可能保留优势。
+论文在 17 组师生配对（覆盖 Qwen3、DeepSeek-R1-Distill 与 Nemotron-Cascade-2）上做了数学推理对比：Semi-OPD 在 **14 组**配对上优于持续刷新轨迹的 OPD，最高提升 **+13.6%** 准确率并取得 **11.4×** 训练加速；其余 3 组的差距在 0.1%–2.6% 之间。Semi-OPD 相对标准 OPD 的收益与初始 top-64 输出 token 重叠率呈明显负相关（Pearson $r = -0.73$）：初始重叠率低时，持续从更新中的 student 采样虽让轨迹紧跟当前学生，却可能离 teacher 的高置信区域越来越远；只有初始重叠率较高时，持续刷新才更容易保住优势。
 
-`[本文归纳]` 这把“on-policy”拆成两层：训练轨迹要覆盖 student 会访问的 state，也要处在 teacher 能给出有效监督的区域。固定 initial-student rollout 是一项用 teacher compatibility 换 student freshness 的设计选择，不是普适替代。上述结果主要来自 DAPO-Math 上的 reasoning pair，不能直接外推到 agent、多域或其它 distillation objective，也没有给出跨设置通用的 overlap 阈值。
+`[本文归纳]` 这把“on-policy”拆成了两层要求：训练轨迹既要覆盖 student 实际会走到的状态，又要留在 teacher 能给出可靠监督的区域内。缓存初始 student 轨迹是用“对 teacher 的分布兼容性”去换“对当前 student 的新鲜度”，属于按初始重叠度取舍的设计选择。上述结论主要来自 `DAPO-Math` 推理配对，不能直接外推到多轮 Agent 或其他蒸馏目标，论文也未给出跨任务通用的重叠率切换阈值。
 
 <a id="token-视角-高概率交集承担学习"></a>
 
 ## 师生高概率 token 的交集提供了哪些学习信号
 
-`[论文]` [Rethinking OPD](#ref-li2026)（清华 THUNLP，Li et al. 2026）报告：OPD 中主要承担学习的部分，是 student 高概率 token 与 teacher 高概率 token 的**交集**，这个集合上承载了 **97-99% 的概率质量**。词表绝大部分位置在 student 端就接近 0 概率，对 reverse-KL 的贡献趋零。具体实验在 R1-Distill-1.5B (student) + JustRL-1.5B / R1-Distill-7B (teacher) 这一组配置上得到：
+`[论文]` [Rethinking OPD](#ref-li2026)（清华 THUNLP，Li et al. 2026）指出，OPD 中真正承载有效梯度的是 student 高概率 token 与 teacher 高概率 token 的**交集**——在成功训练的配置里，这一共享集合占据了 **97%–99% 的概率质量**，而词表绝大多数位置在 student 端概率接近零，对 reverse-KL 梯度的贡献几乎可忽略。以 `R1-Distill-1.5B` 为 student，分别向 `JustRL-1.5B` 与更强的 `R1-Distill-7B` 蒸馏时出现了明显反差：
 
-| Teacher              | 整体强弱 | OPD 结果 |
-|----------------------|----------|----------|
-| JustRL-1.5B          | 中       | 提升明显 |
-| R1-Distill-7B        | 强       | 失败     |
+| Teacher | 整体基准强弱 | OPD 结果 |
+|---|---|---|
+| JustRL-1.5B | 中 | 提升明显 |
+| R1-Distill-7B | 强 | 失败 |
 
-同一篇工作把 top-k token 拆成 overlap（和 teacher top-k 重合）和 non-overlap，单独做消融：
+作者进一步把每个位置上的 top-$k$ 候选拆为 overlap（与 teacher top-$k$ 重合）和 non-overlap 两部分分别消融：
 
-| 训练范围         | 效果              |
-|------------------|-------------------|
-| 只在 overlap     | 几乎等于完整 top-k OPD |
-| 只在 non-overlap | 几乎无效          |
+| 训练监督范围 | 训练效果 |
+|---|---|
+| 仅优化 overlap 部分 | 几乎等同于完整 top-$k$ OPD |
+| 仅优化 non-overlap 部分 | 几乎无效 |
 
-`[本文归纳]` 这里的 token 交集与前面讨论的策略 KL 不是同一个量。前者比较师生在特定 prefix 上的高概率 token，后者比较策略分布的变化；它们可能相关，但现有材料没有给出等价关系，也没有联合实验说明它们如何共同影响遗忘。
+`[本文归纳]` 需要注意，特定前缀上的高概率 token 交集与前文讨论的策略整体 KL 散度并非同一个量：前者衡量单步局部候选重合度，后者衡量整条策略分布的偏移。两者可能相关，但现有文献并未证明等价关系，也缺乏同时追踪这两个量与旧任务遗忘率的联合实验。
 
-`[论文]` [Rethinking OPD](#ref-li2026) 的另一组实验：Qwen3-1.7B-Base 做 student，用 non-thinking teacher 和 GRPO 后的 thinking teacher 分别蒸馏，基准表现未必更强的 GRPO teacher 蒸馏效果反而更好，论文归因于它和 base student 的 thinking pattern 一致、初始 overlap 更高。
+`[论文]` [Rethinking OPD](#ref-li2026) 还对比了推理展开风格的匹配度：以 `Qwen3-1.7B-Base` 为 student，分别用 non-thinking 教师和经 GRPO 训练的 thinking 教师蒸馏。基准分数未必更高的 GRPO 教师，蒸馏效果反而更好；作者将其归因于该教师与 base student 的推理展开模式一致、初始高概率 token 重叠度更高：
 
-这给出一种 teacher 选型直觉：
-
-> 在两个 teacher 中，基准表现稍弱但与 student thinking pattern 更兼容者，OPD 效果反而更好。
+> 面对两个能力接近的 teacher，基准分数稍弱但推理展开风格与 student 更兼容的那个，OPD 效果反而更好。
 
 <a id="伪收敛的微观签名"></a>
 
 ## loss 下降但任务表现不升：检查师生分布失配
 
-`[论文]` [Rethinking OPD](#ref-li2026) 的 failure mode 分析：per-token reverse-KL 持续下降，loss 数值收敛，downstream 却没有提升。机制是 reverse-KL 可以在很多形态下数值下降：student 将概率从一个错误的非 teacher token 移到另一个错误的非 teacher token 上，per-token loss 仍然下降，overlap 完全不变。student 始终在 teacher 的低概率区重新分配自己的高概率。
+`[论文]` [Rethinking OPD](#ref-li2026) 在失效分析中记录了一种典型伪收敛：训练期逐 token reverse-KL 持续下降，下游指标却停滞不前。原因在于 reverse-KL 无需向 teacher 高概率区靠拢也能在数值上变小——只要 student 把概率质量从一个非 teacher 偏好的错误 token 挪到另一个错误 token 上，逐 token 损失依然下降，但师生高概率词的重叠度丝毫未变，student 始终在 teacher 的低概率区内部重排概率。
 
-诊断时可以同时看下列指标。论文报告的 97–99% 是共享 token 集合承载的概率质量，不是 top-k 集合重叠率的通用验收阈值。
+排查这类停滞时，需要把损失曲线与局部重叠度放到一起核对（文中 97%–99% 指共享集合承载的概率质量，并非 top-$k$ 集合重叠率的通用验收线）：
 
-| 训练状态 | per-token reverse-KL | top-k overlap 占比 | downstream metric |
-|----------|---------------------|---------------------|-------------------|
-| 支持有效学习的现象 | 下降 | 师生高概率 token 逐步对齐 | 上升 |
-| 伪收敛    | 下降                | 持平                | 无提升            |
+| 训练状态 | 逐 token reverse-KL | top-$k$ 重叠度 | 下游任务指标 |
+|---|---|---|---|
+| 有效对齐 | 下降 | 师生高概率 token 逐步靠拢 | 上升 |
+| 伪收敛 | 下降 | 持平不动 | 无提升 |
 
-`[本文归纳]` 仅 KL 下降不足以判断训练有效。如果 overlap 持平且下游指标不升，应检查师生分布失配，而不是宣布收敛。[Rethinking OPD](#ref-li2026) 在其失配配置中尝试先做短暂 off-policy 对齐、再恢复 OPD；[Zhang et al.](#ref-zhang2026dyna) 进一步把这一直觉机制化为更具体的目标函数与 SFT 热启选择。
+`[本文归纳]` 单看 KL 损失下降不足以判断蒸馏生效；一旦重叠度持平且下游指标不涨，应优先排查师生初始分布失配。[Rethinking OPD](#ref-li2026) 在失配配置中尝试先做一轮简短的离线蒸馏拉齐先验、再恢复 OPD；[Zhang et al.](#ref-zhang2026dyna) 则从学习动力学角度解释了这轮 SFT 热启的作用，并给出了按状态切换散度的训练配方。
 
-## 粒度与散度怎么选：FKL、RKL 与按态路由
+## 粒度与散度怎么选：FKL、RKL 与按状态切换
 
-`[论文]` [Strauss et al.](#ref-strauss2026)（Princeton + Bar-Ilan，2026）沿两条正交轴刻画 OPD 目标函数的差异：
+`[论文]` [Strauss et al.](#ref-strauss2026)（Princeton、Bar-Ilan，2026）沿“监督粒度”和“散度方向”两条轴对比了 OPD 目标函数的行为差异：
 
-1. **序列级 vs token 级（Future Agreement Bias）**：sequence-level OPD 会优先拉高那些“后续能和 teacher 快速达成一致”的短或模板化前缀——即使 teacher 对该前缀本身并不高看。在 WildJailbreak 混合安全对齐实验里（`Qwen3-1.7B` 学 `Qwen3-8B`），teacher 对良性请求的误拒率只有 `17.5%`，sequence-level OPD 却因拒答前缀后续极易与 teacher 一致而几乎全盘拒答良性请求；token-level 目标则没有这种反向学习顺序。（相反，当某条起手的后续分布与 teacher 高度一致且集中导向正确结果时，该偏置反而可能加速学通。）
-2. **Forward KL vs Reverse KL / JS**：token-level FKL 的 logit 梯度正比于 `π_T - π_θ`，只有趋近 teacher 时才消失；而 RKL 和 JS 在学生对 teacher 目标 token 初概率极低（如 `≤ 10^-3`）时目标景观趋于平坦、发生梯度消失。在包含 **96 个**发行晚于基座模型 `Qwen2.5-1.5B-Base` 的 Python API 补全任务上，FKL 与 50/50 `FKL+RKL` 均能迁入新 API，RKL 和 JS 明显停滞。反之，在学生**已经具备部分能力**且**师生能力差距拉大**的场景（`Qwen3-0.6B/1.7B` 在 `MATH500` 学 `4B→32B` 教师），FKL 强行拉向学生够不着的高难度路径，随教师放大反而退步（0.6B：`49.9% → 47.5%`），RKL 按学生现有概率加权，稳守可达解法（`51.6% → 51.5%`）。需要说明的是，该工作的优化时间分离定理基于 tabular logits 参数化推导，深层网络参数共享的耦合效应仍需实验补充。
+1. **序列级 vs token 级（Future Agreement Bias）**：序列级 OPD 会优先抬高那些“后续生成容易与 teacher 迅速达成一致”的短前缀或模板化前缀，哪怕 teacher 在当前步并不偏好该前缀本身。在 WildJailbreak 混合安全对齐实验中（`Qwen3-1.7B` 向 `Qwen3-8B` 蒸馏），teacher 对良性请求的误拒率仅为 17.5%，但序列级 OPD 因“一旦拒答、后续措辞极易与 teacher 一致”而退化为几乎全盘拒答良性请求；逐 token 目标则不会诱发这种反向捷径（反过来，若某类起手式的后续路径天然集中导向正确结果，这一偏置也可能加快收敛）。
+2. **Forward KL vs Reverse KL / JS**：逐 token FKL 对 logit 的梯度正比于 $\pi_T - \pi_\theta$，只有在学生逼近教师时才趋于零；而 RKL 与 JS 在学生对教师目标 token 的初始概率极低（例如 $\le 10^{-3}$）时曲面高度平坦，极易发生梯度消失。在 **96 个**发布时间晚于 `Qwen2.5-1.5B-Base` 预训练截点的 Python 新 API 补全任务上，FKL 与 50/50 `FKL+RKL` 均能顺利注入新 API 知识，RKL 与 JS 则明显停滞。相反，当学生**已具备部分解题基础**且**师生容量差距拉大**时（`Qwen3-0.6B/1.7B` 在 `MATH500` 上向 `4B -> 32B` 教师学习），FKL 会强行把小模型拉向容量无法支撑的复杂解法，随教师放大反而掉点（0.6B 从 $49.9\% \to 47.5\%$）；RKL 按学生当前概率加权，反而能守住小模型自身可达的解法（$51.6\% \to 51.5\%$）。需要留意，文中关于两类散度收敛速率分离的理论证明基于独立表格化 logit（tabular logits）推导，深层网络参数共享带来的跨状态耦合仍需实验补充。
 
-`[论文]` [Zhang et al.](#ref-zhang2026dyna)（UMN + OSU + Amazon + Virginia Tech，2026）把这种共享参数耦合与散度差异接到了具体训练配方上：在学生对 teacher `top-p`（`p=0.9`）概率质量覆盖极低的状态，全局 sampled-token RKL 会先压垮学生原本的推理模态，却没能把质量搬到 teacher 偏好 token 上。这解释了为什么 OPD 前做一轮 SFT warmup **不同于 RL 前“播种多样解法”**——它本质上是先把学生概率支撑域对齐到特定 teacher。基于同一诊断，作者提出**按态 KL 路由**：只在 student 对 teacher `top-p` 覆盖过低或严重低估状态切到 `top-K`（`K=16`）forward KL，其余状态保留 sampled-token OPD。在 `Qwen3-1.7B/4B/8B` 上，较 sampled-token OPD 在数学（Base 与 SFT 起点 Avg@8 均值 `+1.38–2.50 pp`）与 `CodeR1-12k` 代码生成（`HumanEval+`、`MBPP+`、`LiveCodeBench v6` 均值 `+2.92–3.44 pp` Avg@8）上均取得稳定增益，代价是引入 `p`、`K` 与路由阈值超参。
+`[论文]` [Zhang et al.](#ref-zhang2026dyna)（UMN、OSU、Amazon、Virginia Tech，2026）进一步把散度差异落到了具体训练配方上：在学生对 teacher `top-p`（$p = 0.9$）概率质量覆盖极低的状态上，全局采样 token RKL 会先压垮学生原有的推理路径，却无法把概率质量搬到 teacher 偏好的 token 上。这也解释了为什么 OPD 前做一轮 SFT 热启**不同于 RL 前“播种多样解法”**——它的核心作用是先把学生的概率支撑域拉进目标 teacher 的高置信区。基于这一诊断，作者提出**按状态切换 KL 方向**：仅在学生对 teacher `top-p` 覆盖率过低或低估质量严重的状态上切换为局部 `top-K`（$K = 16$）forward KL，其余状态保留常规采样 token OPD。在 `Qwen3-1.7B/4B/8B` 上，该方案相对全局采样 token OPD 在数学（Base 与 SFT 起点 `Avg@8` 均值提升 $+1.38\text{--}2.50\text{ pp}$）与 `CodeR1-12k` 代码生成（`HumanEval+`、`MBPP+`、`LiveCodeBench v6` 的 `Avg@8` 均值提升 $+2.92\text{--}3.44\text{ pp}$）上均取得稳定增益，代价是额外引入了 $p$、$K$ 与状态路由阈值等超参数。
 
 <a id="五个正交维度"></a>
 
 ## 比较采样、监督范围与 teacher 使用方式
 
-`[本文归纳]` 下表帮助比较文中方案的设计选择。各项可能相互影响，并非已证明独立或穷尽所有方法的坐标系。
+`[本文归纳]` 把现有 OPD 变体放到同一张表里，可以按五个设计维度对照它们实际改动的位置：
 
-| 维度 | 含义 | 主要取值 |
+| 维度 | 关注问题 | 代表取值 |
 |---|---|---|
-| K1 | student 访问什么训练状态、何时刷新 | current-student rollout / initial-student cache（Semi-OPD）/ Uni-OPD data balancing / SFT teacher-support 热启 |
-| K2 | 每个 state 上监督多少 token 与用什么散度 | sampled-token RKL / top-k local support / full-vocab / FKL（迁入新知识）vs RKL（保可达解）/ 按态 FKL 路由 |
-| K3 | teacher 信号与额外信息 | teacher logits / OPSD reference / SDAR privileged context / ROPD rubric / 去风格差 SFT 混合 / 短答投影 |
-| K4 | 什么时候相信 teacher | 直接接受 / OPSD clipping / Uni-OPD margin calibration / SDAR sigmoid gate / ASA 双师门控 / SSA 正确轨迹自我锚定 |
-| K5 | OPD 在 pipeline 里的位置 | 独立 self-distillation / domain experts 后 consolidation / 与 RL 融合 / RL 的 gated 辅助 |
+| K1 | student 访问哪些状态、何时刷新轨迹 | 当前 student 实时采样 / 初始 student 轨迹缓存（Semi-OPD）/ 难度均衡采样（Uni-OPD）/ SFT 支撑域热启 |
+| K2 | 每个状态监督多少 token、选用哪种散度 | 采样单 token RKL / top-$k$ 局部支撑域 / 全词表 / FKL（注入新知识）vs RKL（守住可达解）/ 按状态切换 FKL |
+| K3 | teacher 信号来源与特权信息形式 | 常规 teacher logits / OPSD 参考答案 / SDAR 检索技能 / ROPD 语义评分细则 / 无图去风格差 SFT 混合 / 短答序列投影 |
+| K4 | 何时采纳或抑制 teacher 信号 | 全量采纳 / OPSD 逐位置裁剪 / Uni-OPD 结局边界校准 / SDAR sigmoid 软门控 / ASA 双教师一致门控 / SSA 正确轨迹自我锚定 |
+| K5 | OPD 在后训练流水线中的位置 | 独立自蒸馏 / 多领域专家训后合并 / 与 RL 同步双轨融合 / RL 主干上的门控辅助项 |
 
-这五个维度的取值分别对应外部源中的具体设计。
+下面按这五个维度梳理代表方案的取舍：
 
-**K1（state coverage）**。标准 OPD 用 current student 持续刷新 rollout；[Semi-OPD](#ref-semiopd2026) 复用 initial-student cache，要求先测量 student 与 teacher 的初始匹配，而不是把 freshness 当作无条件收益。`[论文]` [Uni-OPD](#ref-hou2026)（浙大 + 腾讯 LLM Department，Hou et al. 2026）进一步做 data balancing，让 student 持续访问“既不全对也不全错”的 informative state，防止 dense token signal 浪费在饱和或全错的 state 上。`[论文]` [SDAR](#ref-sdar)（美团 + 浙大，Lu et al. 2026）走到另一端，给 teacher 端挂载 privileged retrieved skills，把 teacher 的高概率分布拉到 student 单凭自己无法到达的区域，再蒸馏回 student 权重。
+**K1（状态覆盖与刷新频率）**。标准 OPD 用当前 student 持续刷新轨迹；[Semi-OPD](#ref-semiopd2026) 复用初始 student 缓存，强调先测师生初始重叠度，而非默认“越新鲜越好”。`[论文]` [Uni-OPD](#ref-hou2026)（浙大、腾讯，Hou et al. 2026）进一步在题目难度上做动态均衡，让 student 集中访问“既非全对也非全错”的高信息量状态，避免密集 token 监督浪费在已饱和或完全够不着的状态上。`[论文]` [SDAR](#ref-sdar)（美团、浙大，Lu et al. 2026）则从 teacher 端拓宽覆盖面：给 teacher 挂载检索到的特权技能说明，将其高概率分布引导至 student 单靠自身探索难以触及的区域，再蒸馏回 student 权重。
 
-**K2（signal density & divergence）**。除了每个 prefix 覆盖多少 token，还要决定采用 forward KL 还是 reverse KL，以及是否做按态切换（[Strauss et al.](#ref-strauss2026) 证明新知识引入与能力差扩大时 FKL/RKL 分工相反；[Zhang et al.](#ref-zhang2026dyna) 在低 overlap 态局部路由到 `top-K` FKL）：
+**K2（监督密度与散度方向）**。除了决定每个前缀监督单个采样 token、top-$k$ 还是全词表，还需匹配散度方向（[Strauss et al.](#ref-strauss2026) 区分了注入新知识与跨容量蒸馏时 FKL / RKL 的相反表现；[Zhang et al.](#ref-zhang2026dyna) 在低覆盖状态局部切换为 top-16 FKL）：
 
-| 取值 | 估计性质 | 工程代价 | 默认采用方 |
+| 监督粒度 | 梯度估计性质 | 工程开销 | 代表采用方 |
 |---|---|---|---|
-| sampled-token | 单样本无偏估计，方差大；与 RKL 耦合在低初值易梯度消失 | 成本低 | `[论文]` [GKD](#ref-gkd)（Google DeepMind，Agarwal et al. 2023，ICLR 2024）方法学起源；`[工程博客]` [Thinking Machines Lab](#ref-tml-opd) 工程化导读；`[tech report]` 小米 [MiMo-V2-Flash](#ref-mimo) |
-| top-k | 截断到 teacher top-k 上的局部监督；可配合按态 FKL/RKL 路由 | 中等 | `[论文]` [Revisiting OPD](#ref-fu2026)（CASIA SKL-MAIS + UCAS，Fu et al. 2026），自报长 prefix `+19.8%`；[Zhang et al.](#ref-zhang2026dyna) 按态 top-16 FKL |
-| full-vocab | 固定 prefix 下对全词表求和，不引入 token 子采样误差；仍受轨迹随机性与散度选择约束 | 成本高；需 logits 量化、hidden-state cache 等优化 | `[论文]` [OPSD](#ref-opsd2026)（用 FKL）；`[tech report]` [DeepSeek-V4](#ref-deepseek-v4)；[Strauss et al.](#ref-strauss2026) FKL+RKL 理论对照 |
+| sampled-token | 单样本无偏估计，方差较大；配合 RKL 在低初值区易梯度消失 | 低 | `[论文]` [GKD](#ref-gkd)（Google DeepMind，Agarwal et al. 2023，ICLR 2024）；`[工程博客]` [Thinking Machines Lab](#ref-tml-opd)；`[tech report]` 小米 [MiMo-V2-Flash](#ref-mimo) |
+| top-$k$ | 截断到 teacher top-$k$ 局部支撑域；可配合按状态 FKL/RKL 切换 | 中等 | `[论文]` [Revisiting OPD](#ref-fu2026)（中科院自动化所、国科大，Fu et al. 2026，长前缀自报 $+19.8\%$）；[Zhang et al.](#ref-zhang2026dyna) 按状态 top-16 FKL |
+| full-vocab | 固定前缀下对全词表精确求和，无 token 子采样方差；仍受轨迹采样与散度方向制约 | 高；常需 logits 量化或隐状态缓存优化 | `[论文]` [OPSD](#ref-opsd2026)（采用 FKL）；`[tech report]` [DeepSeek-V4](#ref-deepseek-v4)；[Strauss et al.](#ref-strauss2026) FKL+RKL 对照 |
 
-**K3（signal source）**。经典 OPD 用 teacher logits（[GKD](#ref-gkd) 范式）。`[论文]` [OPSD](#ref-opsd2026) 不要求更大的 teacher：两个条件策略从同一初始模型出发，student 只看问题，固定 teacher 多看已验证参考答案，并在 student 生成的同一 prefix 上给出分布。参数规模相同不代表监督没有外部来源；但正如 `[论文]` [AdaOPD](#ref-wan2026) 与 [Huang et al.](#ref-huang2026) 所示，如果语言风格差过强或长解释导致序列不可达，仍需按实测风格差混入 teacher SFT 或投影到可用短答序列。`[论文]` [ROPD](#ref-fang2026)（中科大 + 腾讯，Fang et al. 2026）走得更远：teacher 只给文本答案，rubricator 生成 prompt-specific 的语义评判标准，verifier 用 rubric 给 rollout 打分作为 GRPO-style reward。论文自报 ~10× sample efficiency，黑盒 teacher 也支持。
+**K3（监督信号来源）**。经典 OPD 直接读取更大教师的 logits（[GKD](#ref-gkd)）。`[论文]` [OPSD](#ref-opsd2026) 省去了更大模型：从同一初始权重分出两条条件策略，固定参数的 teacher 多看一份参考答案，在 student 采样的前缀上提供全词表分布。不过正如 `[论文]` [AdaOPD](#ref-wan2026) 与 [Huang et al.](#ref-huang2026) 所示，一旦特权侧引入强烈的语言风格差异，或长解释文本掩盖了核心短答，仍需按实测风格差混入 SFT 或先投影到短答序列。`[论文]` [ROPD](#ref-fang2026)（中科大、腾讯，Fang et al. 2026）则彻底去掉了白盒 logits 依赖：teacher 只提供文本参考答案，由 rubricator 生成逐题定制的语义评分细则（rubric），再由 verifier 给 student 轨迹打分充当 GRPO 奖励（论文自报约 $10\times$ 样本效率，并可直接对接闭源黑盒教师）。
 
-**K4（signal acceptance）**。`[论文]` [OPSD](#ref-opsd2026) 对 per-token divergence 做 pointwise clipping，避免少量 style token 压过数学信号；但多模态报告和 RAG 实证说明仅有裁剪不够——还需要[AdaOPD](#ref-wan2026) 按去条件风格差调混合比、[Huang et al.](#ref-huang2026) 用双师答案一致性门控，或 `[论文]` [SSA](#ref-liu2026) 在正确轨迹（`R=1`）上对学生高置信冲突 token 做有界自我锚定。`[论文]` [Uni-OPD](#ref-hou2026) 的 outcome-guided margin calibration 显式恢复"正确轨迹的 OPD return > 错误轨迹"顺序；`[论文]` [SDAR](#ref-sdar) 用 sigmoid gate `g_t = σ(β · sg(Δ_t))` 连续调权，仍属软调权而非 top-k 集合对齐检测。
+**K4（信号过滤与限幅）**。`[论文]` [OPSD](#ref-opsd2026) 对逐 token 散度做逐位置裁剪，防止少数风格词淹没推理信号；多模态报告与多跳 RAG 实验进一步表明，仅靠幅度裁剪并不够，还需结合 [AdaOPD](#ref-wan2026) 按无图前向剥离出的风格差调节 SFT 混合比、[Huang et al.](#ref-huang2026) 用双教师答案一致性做 token 门控，或如 `[论文]` [SSA](#ref-liu2026) 在验证正确（$R = 1$）的轨迹上对学生高置信冲突 token 做有界衰减。此外，`[论文]` [Uni-OPD](#ref-hou2026) 通过结局引导的边界校准（margin calibration）强制恢复“正确轨迹的 OPD 总回报高于错误轨迹”的序关系；`[论文]` [SDAR](#ref-sdar) 则用连续 sigmoid 门控 $g_t = \sigma(\beta \cdot \operatorname{sg}(\Delta_t))$ 调节逐位置权重（属于按信号幅度软加权，不直接检验 top-$k$ 集合重叠度）。
 
-**K5（pipeline position）**。四种 pipeline 位置：
+**K5（后训练流水线位置）**。现有工作主要将 OPD 放在四类训练阶段：
 
-| 取值 | 代表方案 | 设计动机 |
-|------|---------|---------|
-| 独立 self-distillation | `[论文]` [OPSD](#ref-opsd2026) | student rollout + reference-conditioned fixed teacher，以密集 token 监督替代稀疏 outcome reward |
-| domain experts 后 consolidation | `[tech report]` [DeepSeek-V4](#ref-deepseek-v4) on-policy distillation consolidation | 先用 SFT / GRPO 独立培养 domain experts，再用 OPD 把不同 domain 的能力合并进单一模型 |
-| 与 RL 融合    | `[tech report]` [MiMo-V2-Flash](#ref-mimo) MOPD | dense token reverse-KL 和 sparse outcome reward 双轨叠加 |
-| RL 的 gated 辅助 | `[论文]` [SDAR](#ref-sdar) | 主干仍是 GRPO，OPSD 的梯度贡献由 sigmoid 权重连续调节；自报 ALFWorld +9.4%、WebShop +10.2%、Search-QA +7.0% |
+| 流水线位置 | 代表方案 | 设计目的 |
+|---|---|---|
+| 独立自蒸馏 | `[论文]` [OPSD](#ref-opsd2026) | 学生采样 + 参考答案条件下的固定教师，用密集 token 监督替代稀疏结局奖励 |
+| 多领域专家训后合并 | `[tech report]` [DeepSeek-V4](#ref-deepseek-v4) | 先用 SFT / GRPO 独立训出单域专家，再用 OPD 将各域能力合入单一模型 |
+| 与 RL 双轨融合 | `[tech report]` [MiMo-V2-Flash](#ref-mimo) MOPD | 逐 token reverse-KL 与验证器稀疏结局奖励同步叠加更新 |
+| RL 主干的门控辅助项 | `[论文]` [SDAR](#ref-sdar) | 主干仍为 GRPO，OPSD 梯度由 sigmoid 门控连续调节（自报 ALFWorld $+9.4\%$、WebShop $+10.2\%$、Search-QA $+7.0\%$） |
 
-`[本文归纳]` 这些项目用于拆开比较，不构成通用分类定理。例如，给 teacher 增加信息会改变其分布，也可能改变 gate 的权重分布；不能假设这些改动的收益可以独立叠加。
+`[本文归纳]` 上述五项选择在实际训练中彼此耦合——例如给 teacher 增加特权信息既会改变其输出分布，也会连带改变门控的放行比例，调优时不能默认各项改动的收益可以独立相加。
 
 ## 开放问题
 
-`[本文归纳]` 结合上述特权信息、散度设计与退化实测，原先留下的三个问题各自推进了一步，但仍未封闭：
+`[本文归纳]` 结合近期的特权监督、散度分析与退化实验，仍有三个工程问题尚未闭合：
 
-1. **rollout、SFT warmup 与答案投影怎么联合选型？** [Semi-OPD](#ref-semiopd2026) 测 initial top-64 overlap 决定是否刷新 rollout；[AdaOPD](#ref-wan2026) 用去条件 `g_hat` 动态调节 teacher SFT 占比；[Zhang et al.](#ref-zhang2026dyna) 说明 SFT warmup 本质上是将学生支撑域拉到目标 teacher。仍缺跨任务方案的是：在没有图片切分或短答抽取器的多轮 Agent 轨迹里，如何低成本识别“学生轨迹可达但措辞不兼容”。
-2. **脱离可验证 reward 后，策略 KL 能否预测抗遗忘？** [SSA](#ref-liu2026) 已证明单纯学生采样不防退化（数学已会题退化随 teacher 放大升至 `12.0%`），并给出依靠 `R=1` 的防护路径；但在没有二值结局 verifier 的长对话和工具调用中，同时测量策略 KL、高概率交集与通用旧任务退化的受控实验仍然缺失。
-3. **如何避免特权信息的非答案负权重与过参数化敏感度？** [AdaOPD](#ref-wan2026) 揭示 `3.05 nats/token` 风格差，[Huang et al.](#ref-huang2026) 揭示 `89.42%` 负权重集中在答案外的解释 token，说明仅仅调奖励尺度或做阈值裁剪还不够；目前 `τ`、`p/K/ε` 均依赖任务级验证集选择，尚缺跨模型家族免重调的通用兼容判据。
+1. **轨迹刷新、SFT 热启与短答投影如何联合选型？** [Semi-OPD](#ref-semiopd2026) 用初始 top-64 重叠率决定是否缓存轨迹；[AdaOPD](#ref-wan2026) 用无图前向估计的风格差 $\hat{g}$ 动态调节 teacher SFT 占比；[Zhang et al.](#ref-zhang2026dyna) 说明 SFT 热启的本质是将学生支撑域拉向目标 teacher。但在既不能剥离图像输入、也没有标准短答抽取器的多轮 Agent 轨迹里，如何低成本区分“学生根本采不到正确路径”与“路径正确但措辞风格被误罚”，仍缺少通用诊断算子。
+2. **缺乏二值验证器时，如何防止跨容量 OPD 侵蚀既有能力？** [SSA](#ref-liu2026) 已证实单纯依赖学生自采样无法阻止原有掌握题目的退化（随教师放大升至 12.0%），但其保护机制依赖确定性结局 $R = 1$；在没有二值验证器的长对话与开放工具调用中，同时追踪策略整体 KL、局部高概率词交集与通用旧能力退化的受控实验仍然缺失。
+3. **如何降低特权监督的解释区负权重与门控超参数敏感性？** [AdaOPD](#ref-wan2026) 测出 3.05 nats/token 的语言风格差，[Huang et al.](#ref-huang2026) 发现 89.42% 的负权重集中落在答案外的解释词上，说明单靠奖励线性缩放或固定阈值裁剪远远不够；而现有修复方案中的 $\tau$、$p$、$K$ 与路由阈值 $\epsilon$ 均依赖任务级验证集标定，尚缺跨模型家族免重调的自适应判据。
 
-`[本文归纳]` 对已经有 verifier 或 rubric 资产的团队，[ROPD](#ref-fang2026) 给出的范式提供了一条额外路径：这些资产原本服务于 RL reward，原则上也可以充当 OPD 的 teacher 替代。**在这条路径下，白盒对话 teacher 的规模不再是必要条件。**
+`[本文归纳]` 对已经积累了验证器或评分细则（rubric）资产的团队，[ROPD](#ref-fang2026) 还提示了一条替代路线：这些原本用于 RL 奖励打分的资产，同样可以转化为 OPD 的教师信号——**在这条路径下，是否拥有更大尺寸的白盒对话 teacher 已不再是必要前提。**
 
 ## Reference
 

@@ -5,7 +5,7 @@
 
 `[本文归纳]` 用户已经修改了计划，Agent 却因旧记录更容易被检索而继续沿用旧计划；一段摘要保住了结论，却丢掉支撑结论的工具结果和文件位置。这两类问题都不能只靠扩大上下文窗口解决。长期记忆除了存下信息，还要决定哪些版本仍然有效，以及压缩后怎样找回原始证据。
 
-下文比较 2026 年 6 月底至 7 月初的一组研究：事实更新、抗噪检索、模型可见的上下文状态、可恢复压缩，以及记忆操作的训练。它们分属 benchmark、强化学习环境和系统实现，不能当作同一架构的联合验证；但可以据此分清容量、事实版本、来源追溯和管理策略各自要解决的问题。
+2026 年 6 月底至 7 月初这批相关研究分属 benchmark、强化学习环境和系统实现，不能当作同一架构的联合验证，但足以把容量预算、事实版本、来源追溯和管理策略各自处理的问题区分开。
 
 > 正文每条 claim 都带 `[论文]` / `[tech report]` / `[个人实验]` / `[本文归纳]` 四档 tag 之一。tag 体系见 [本站约定](../../meta/#claim-tags)。
 
@@ -88,11 +88,11 @@
 
 ## 从容量预算，到当前事实
 
-`[论文]` [ContextForge](#ref-contextforge) 从最直接的方向切入：大语言模型（LLM）是无状态系统，每次调用都靠 context window 接收外部知识。ContextForge 将窗口视为固定预算的执行工作区，每轮显式加载、使用、释放上下文，在 12 轮和 15 轮评测中保持相近准确率，同时减少 token 和延迟。
+`[论文]` [ContextForge](#ref-contextforge) 从最直接的方向切入：大语言模型（LLM）是无状态系统，每次调用都靠 context window 接收外部知识。ContextForge 将窗口视为固定预算的执行工作区，每轮显式加载、使用并释放上下文，在 12 轮和 15 轮评测中保持相近准确率，同时降低 token 消耗与延迟。
 
-`[论文]` [Context Rot](#ref-contextrot)（上海交大 + 复旦 + SII + GAIR，Xia et al. 2026）把问题推进到退化层面。长搜索任务里，context 变长后，模型常见退化表现为直接放弃，或提前给出不确定答案。论文系统比较七种 context management 方法，并加上 rot-aware rejection sampling，说明“长”本身会改变模型的决策状态。
+`[论文]` [Context Rot](#ref-contextrot)（上海交大 + 复旦 + SII + GAIR，Xia et al. 2026）进一步考察上下文累积引发的退化。在长程搜索任务里，随着上下文变长，模型容易直接放弃，或过早给出不确定的答案。论文系统比较了七种上下文管理方法，并结合 rot-aware rejection sampling 进一步缓解退化，说明“长”本身就会改变模型的决策状态。
 
-`[论文]` [Supersede](#ref-supersede) 进一步进入事实更新问题。长期会话里事实会更新，用户搬家，价格变动，计划修订。正确回答依赖当前值，旧值需要退出可见集合。把 full context 换成 bounded self-maintained memory 后，前沿模型在 LongMemEval knowledge-update 子集上从 92% 掉到 77%。作者继续加大记忆空间，准确率没有恢复；对话长度扩大 24 倍后，准确率从 68% 掉到 28%。这说明主因是维护当前事实的能力，压缩比例解释不了这组下降。论文随后用 GRPO（Group Relative Policy Optimization）把当前事实选择定义为训练信号。
+`[论文]` [Supersede](#ref-supersede) 转向事实更新问题。长期会话中，用户搬家、价格变动、计划修订都会让既有事实过期；正确回答依赖最新值，旧值必须退出可见集合。将完整上下文换成有界的自维护记忆（bounded self-maintained memory）后，前沿模型在 LongMemEval knowledge-update 子集上的准确率从 92% 掉到 77%。继续扩大记忆容量并未恢复准确率；而对话长度扩大 24 倍后，准确率从 68% 跌至 28%。这说明瓶颈在于模型能否维护当前事实，压缩比例解释不了这组下降。论文随后用 GRPO（Group Relative Policy Optimization）将当前事实选择转化为训练信号。
 
 `[本文归纳]` 这三篇合起来，把长程上下文问题分成三层：
 
@@ -102,21 +102,21 @@
 | 退化层 | 累积上下文会让模型给出不确定或过早答案 | Context Rot 测到 give-up 和 premature answer |
 | 当前性层 | 多个事实版本共存时，模型要判断哪个生效 | Supersede 将 stale-vs-current 定义为训练目标 |
 
-`[本文归纳]` 第一层工程直觉是扩窗口或做摘要。这一做法只能处理预算层。进入退化层和当前性层后，系统要维护对象状态：哪条信息已过期、哪条仍可用、哪个版本在某次回答时对 agent 可见。
+`[本文归纳]` 常见的第一反应是扩窗口或做摘要，但这只能缓解预算层的问题。进入退化层和当前性层后，系统必须显式维护对象状态：哪条信息已过期、哪条仍有效、哪个版本在某次回答时对 agent 可见。
 
 <a id="四个约束-当前-选择-地址-审计"></a>
 
 ## 旧事实、噪声和压缩分别会丢掉什么
 
-`[本文归纳]` 这些论文反复出现四个约束。相比「记忆容量」，它们更接近长程 agent 的核心指标。
+`[本文归纳]` 这些工作反复指向四个约束；相比“记忆容量”，它们更接近长程 agent 的核心指标。
 
-第一是当前性。`[论文]` [Supersede](#ref-supersede) 把当前事实和旧事实分开，奖励 agent 使用当前值，惩罚 stale value。`[论文]` [ContextNest](#ref-contextnest) 在知识库层也处理同一件事：retrieval 负责相关性，governance 先决定哪些 artifact 是 approved、current、attributable、integrity-verified。二者都说明，相关性高的旧事实仍然可能是错误输入。
+第一是当前性。`[论文]` [Supersede](#ref-supersede) 区分当前事实与过期事实，奖励 agent 采用最新值、惩罚过期值（stale value）。`[论文]` [ContextNest](#ref-contextnest) 在知识库层解决同一问题：治理层先确认哪些文档产物已获批准、当前有效、来源可归属且通过完整性校验，检索层再按相关性召回。两者都说明，相关性高的旧事实依然可能是错误输入。
 
-第二是选择性。`[论文]` [TraceRetain](#ref-traceretain) 在 clean ALFWorld 设置中发现，不同 retention 策略差异落在 Wilson 95% 置信区间内；加入 75% synthetic distractor 后，无界 memory 和 FIFO-K50 的 Precision@5 明显下降，TraceRetain-CEM 基本保持不变。关键机制是 unbounded memory 的平均 embedding similarity 最高，但 precision 最低，失败 distractor 离 query 也很近。选择性要同时纳入 success、redundancy、specificity、downstream utility；相似度是多项输入中的一项。
+第二是选择性。`[论文]` [TraceRetain](#ref-traceretain) 在无噪声的 ALFWorld 设置中发现，不同保留策略的表现差异均落在各自的 Wilson 95% 置信区间内；注入 75% 的合成干扰写入（synthetic distractor）后，无界记忆（unbounded memory）和 FIFO-K50 的 Precision@5 明显下滑，而 TraceRetain-CEM 基本不受影响。原因是无界记忆召回结果的平均向量相似度虽然最高，准确率却最低——失败轨迹产生的干扰项在嵌入空间里同样离 query 很近。保留策略因此必须综合考量任务成败、冗余度、特异性和下游效用，向量相似度只是其中一项输入。
 
-第三是源地址。`[论文]` [ECHO](#ref-echo) 把问题落到 source address 上：历史 turn 被删掉或压成 summary 后，原始 turn 一旦失去 source address，outcome-based RL 的 credit 回传路径就会断掉，成功答案也难以回到支撑它的证据。ECHO 把每个完成的环境 turn 压成 compact memory record，再用 selected source index 把正向 credit 路由回 evidence 和 selection action。`[论文]` [Self-GC](#ref-selfgc) 从系统角度给出同样约束：summary 能保留叙事状态，但会掩盖 exact evidence、locator 和 editable artifact。
+第三是源地址。`[论文]` [ECHO](#ref-echo) 指出，历史轮次（turn）被删除或压成摘要后一旦丢失源地址（source address），基于结果的强化学习（outcome-based RL）就会断掉信用回传路径，正确的最终答案也难以追溯到支撑它的原始证据。ECHO 将每个已完成的环境轮次压成紧凑记忆记录（compact memory record），再借被选中的源索引（selected source index）把正向信用路由回对应证据与选择动作。`[论文]` [Self-GC](#ref-selfgc) 从系统侧给出同样约束：摘要虽能保留叙事状态，却会掩盖精确证据、定位符（locator）和可编辑产物（editable artifact）。
 
-第四是审计。`[论文]` [ContextNest](#ref-contextnest) 的关键目标是重构 agent 当时看到的知识版本。它用 typed Markdown、metadata、deterministic selector、hash-chained version history、graph checkpoint、MCP（Model Context Protocol）source node、audit trace，让组织能重建某次输出由哪些知识版本支撑。在 stale-version attack 里，governed selection 以更高 pass rate 和约三分之一 token cost 优于 BM25 sparse retrieval。
+第四是审计。`[论文]` [ContextNest](#ref-contextnest) 的核心目标是复原 agent 作答时实际看到的知识版本。它通过带类型的 Markdown 文档、元数据、确定性选择器（deterministic selector）、哈希链版本历史、图检查点（graph checkpoint）、MCP（Model Context Protocol）源节点与审计轨迹，使团队能够重建某次输出所依据的知识快照。在过期版本攻击（stale-version attack）实验中，受治理选择（governed selection）仅用约三分之一的输入 token 开销，就取得了高于 BM25 稀疏检索的通过率。
 
 | 约束 | 失败时的表现 | 对应方法 |
 |---|---|---|
@@ -129,15 +129,15 @@
 
 ## 上下文管理由规则、模型还是训练策略执行
 
-`[本文归纳]` 这些工作还呈现一条产品分歧：上下文管理由谁负责。不同答案对应不同产品形态。
+`[本文归纳]` 这些工作在“谁来管理上下文”上也分出不同路线，对应各自的产品形态。
 
-`[论文]` [ContextForge](#ref-contextforge) 和 `[论文]` [TraceRetain](#ref-traceretain) 落在系统侧。前者用检索和合成管线复用上下文，后者用一组可解释特征给 memory entry 打分。模型使用结果，但管理策略主要由外部系统提供。
+`[论文]` [ContextForge](#ref-contextforge) 和 `[论文]` [TraceRetain](#ref-traceretain) 落在外部系统侧。前者靠检索与合成管线复用上下文，后者用一组可解释特征给记忆条目打分；模型只消费筛选结果，管理策略由外部系统提供。
 
-`[论文]` [VISTA](#ref-vista) 位于中间路线。它的入口是把 runtime 状态暴露给模型：typed block、token usage、recency、access history、recoverable payload。论文称前沿模型对自身上下文“proprioceptively blind”，意思是模型从 prompt 本身看不到每块上下文的大小、年龄和使用历史。VISTA 在 LOCA-Bench 上把 Gemini-3-Flash 从 22.7 提到 50.7%，并且 ablation 显示 dashboard 的作用超过 archive 和 recovery tool 本身。这说明模型可能已有 keep/drop 能力，缺的是可读的状态变量。
+`[论文]` [VISTA](#ref-vista) 走中间路线，切入点是把运行时状态显式暴露给模型，包括分块类型（typed block）、token 占用、新近度、访问历史与可恢复载荷。论文认为前沿模型对自身上下文存在“本体感知盲区”（proprioceptively blind）——仅凭原始 prompt，模型看不到各上下文块的大小、驻留时长与调用历史。VISTA 在 LOCA-Bench 上将 Gemini-3-Flash 从 22.7 提升到 50.7%，消融实验也表明状态面板（dashboard）的贡献高于归档与恢复工具本身。这说明模型可能已具备保留与丢弃的判断能力，缺的只是可读的状态变量。
 
-`[论文]` [Self-GC](#ref-selfgc) 把决策拆成 side-channel planner 和 harness enforcement。planner 提议 fold、mask、prune；harness 负责 recoverable sidecar、safe commit boundary、cache-aware commit。Self-GC 在 33-session Hard Set 上剪掉 43.95% prefix token，同时 84.85% future continuation 保持可用；生产 split 中白天平均 input token 降 10% 到 15%。
+`[论文]` [Self-GC](#ref-selfgc) 把管理拆成旁路规划器（side-channel planner）与 harness 执行层：planner 提议折叠（fold）、遮蔽（mask）或裁剪（prune），harness 负责维护可恢复旁路存储（recoverable sidecar）、安全提交边界和缓存感知提交（cache-aware commit）。在 33 个会话组成的 Hard Set 上，Self-GC 裁掉 43.95% 的前缀 token，同时让 84.85% 的后续续写不受影响；生产环境日间流量的平均输入 token 也下降了 10% 到 15%。
 
-`[论文]` [AutoMem](#ref-automem) 属于训练路线。它把 file-system operation 提升为一等 memory action，让模型决定写什么、何时取、如何组织。AutoMem 有两层循环：强模型审阅完整 trajectory 并改 memory scaffold，agent 自己的高质量 memory decision 再变成训练信号。训练目标聚焦 memory，task-action behavior 保持原样，在 Crafter、MiniHack、NetHack 上带来约 2x 到 4x 的提升。
+`[论文]` [AutoMem](#ref-automem) 属于训练路线。它把文件系统操作提升为一等记忆动作，交由模型决定写什么、何时读取以及如何组织。训练包含两层循环：先由强模型审阅完整轨迹并改进记忆脚手架（memory scaffold），再从 agent 自身的多轮尝试中筛出高质量记忆决策作为训练信号。整个过程只优化记忆操作而不改动任务动作策略，在 Crafter、MiniHack、NetHack 上取得约 $2\times$ 到 $4\times$ 的提升。
 
 `[本文归纳]` 四种路线可以放进一张表：
 
@@ -152,17 +152,17 @@
 
 ## 压缩以后还要能学习
 
-`[论文]` [ECHO](#ref-echo) 把这个话题连接到 RL 训练。context management 已经让长程 rollout 可行：截断、summary、compact memory state 都在减少 token。同时，这些方法会引入两个副作用。细粒度 evidence 更难复用；原始 turn 失去 source address 后，outcome reward 也失去可回传路径。
+`[论文]` [ECHO](#ref-echo) 把上下文管理与 RL 训练连接起来。截断、摘要和紧凑记忆状态都能省下 token，使长程 rollout 成为可能，但也会带来两个副作用：一是细粒度证据更难复用，二是原始轮次丢失源地址后，结果奖励（outcome reward）无法沿证据链回传。
 
-ECHO 的做法是把每个 environment turn 压成 memory record，重建 bounded policy context 时从这些 record 里选择，同时保留 selected source indices。这样成功结果的正向 credit 可以回到证据和选择动作。BrowseComp-Plus 上，ECHO 达到 43.4% held-out accuracy，高于 GRPO 的 28.9% 和 rolling-summary baseline SUPO 的 36.1%。
+ECHO 的做法是把每个环境轮次压成一条 memory record，在重建有界策略上下文时从中挑选记录，并保留所选记录的源索引（selected source indices），使成功结果的正向信用能够回到具体证据与选择动作。在 BrowseComp-Plus 上，ECHO 的留出集准确率达到 43.4%，高于 GRPO 的 28.9% 和滚动摘要基线 SUPO 的 36.1%。
 
-`[本文归纳]` 这种思路将 context management 和 credit assignment 连接起来：压缩会改变训练信号追溯证据的路径。一个 summary 可能让模型答对当前问题，却让训练系统无法确定该奖励哪段证据选择。source-addressable memory record 牺牲一些压缩率上限，换来可训练性和可审计性。
+`[本文归纳]` 这条思路把上下文压缩与信用分配绑在了一起：一段自由摘要或许够模型答对当前问题，却会让训练系统无从判断该奖励哪次证据选取。保留源地址的记忆记录牺牲了一部分极限压缩率，换来可训练性与可审计性。
 
-这也是 `[论文]` [Self-GC](#ref-selfgc) 强调 recoverable sidecar 的原因。fold、mask、prune 可以降低 active token；sidecar 保证被移出 active context 的对象仍可恢复。对 agent 来说，隐藏对象时仍保留定位和恢复路径；删除对象会切断 evidence path。
+这也是 `[论文]` [Self-GC](#ref-selfgc) 强调可恢复旁路存储（recoverable sidecar）的原因：折叠、遮蔽和裁剪负责压低活跃上下文的 token 占用，sidecar 则确保移出活跃区的对象仍能按需取回。隐藏对象仍保留定位与恢复路径，直接删除则会切断证据链。
 
 ## 记忆有模态，也会改变推理
 
-`[论文]` [DMV-Bench](#ref-dmvbench)（Dartmouth College，Tang et al. 2026）把记忆对象扩展到文本以外。DMV-Bench 让 agent 在多轮购物任务中见到带 incidental cue 的产品图片，稍后要找回对应商品 URL。文字 caption baseline 无法充分保留视觉 cue；DualMem 维护 visual 和 verbal 两条 code，在 Gemini 2.5 Flash 与 Qwen2.5-VL-7B 上都优于 caption baseline 和三种 multimodal memory system。
+`[论文]` [DMV-Bench](#ref-dmvbench)（Dartmouth College，Tang et al. 2026）把记忆对象扩展到文本之外。该基准让 agent 在多轮购物任务中看到带有附带视觉线索（incidental cue）的商品图片，稍后需找回对应商品的 URL。纯文本描述（caption）基线难以完整保留这类视觉细节；DualMem 并行维护视觉与语言双通道记忆，在 Gemini 2.5 Flash 与 Qwen2.5-VL-7B 上均优于文本描述基线及三种多模态记忆系统。
 
 `[论文]` [DRIFTLENS](#ref-driftlens)（Amazon，Fang et al. 2026）给出另一类风险：记忆会改变推理轨迹。个性化系统会把用户属性、偏好和历史上下文注入后续 prompt。DRIFTLENS 比较无记忆轨迹和注入 user-attribute memory 后的轨迹，发现四个 LLM 在 10 类用户属性上都出现 medium-to-large reasoning drift；最终回答仍然流畅合理，漂移发生在价值权衡和推理步骤里。GRPO 和 DPO（Direct Preference Optimization）都能降低漂移，效果依赖模型和 reward 设计。
 
@@ -181,15 +181,15 @@ ECHO 的做法是把每个 environment turn 压成 memory record，重建 bounde
 | 保留保证 | 当前性、抗噪选择、source address、bounded visibility、模态保真、reasoning stability、audit reconstruction | Supersede、TraceRetain、ECHO、AgenticSTS、DMV-Bench、DRIFTLENS、ContextNest |
 | 反馈环 | inference reuse、diagnostic benchmark、RL reward、trajectory review、audit trace | ContextForge、Context Rot、Supersede、AutoMem、ContextNest |
 
-`[论文]` [AgenticSTS](#ref-agenticsts)（Alaya Lab + 上海交大 + 上海创智学院 + 南开 + 中科大，Cheng et al. 2026）在这张表中更像一个评测方法学样例。它将 memory 定义成「未来每个 decision 被允许看到什么」的 contract。每一步都从 typed retrieval 组装新 user message，跨决策原始 transcript 留在 prompt 之外。这样 prompt 长度有界，memory/skill layer 能单独 ablate。论文在 Slay the Spire 2 中给出 298 条完成轨迹、condition tag、frozen snapshot、prompt record 和分析脚本。
+`[论文]` [AgenticSTS](#ref-agenticsts)（Alaya Lab + 上海交大 + 上海创智学院 + 南开 + 中科大，Cheng et al. 2026）在这张表中更像一个评测方法学样例。它将记忆定义为“允许未来每次决策看到什么”的可见性契约（contract）：每一步都由结构化检索（typed retrieval）重新组装 user message，跨决策的原始对话记录留在 prompt 之外。这样既控制住 prompt 长度，也能对各层 memory 与 skill 单独做消融。论文在 Slay the Spire 2 中开源了 298 条完整轨迹、条件标签、冻结快照、prompt 记录和分析脚本。
 
-`[本文归纳]` 这类 testbed 的价值主要来自实验变量化的 memory interface，小样本胜率属于附带读数。未来 agent memory 论文若只报告「加 memory 提升多少」，而缺少对象可见性、层级 ablation 和版本复原说明，证据密度会偏低。
+`[本文归纳]` 这类测试平台的价值主要在于把记忆接口拆成可独立控制的实验变量，小样本胜率只是附带读数。后续 agent memory 论文如果只报告“加上记忆提升多少分”，却不交代对象可见性、分层消融和版本复原方式，证据密度就会偏低。
 
 <a id="对-agent-产品的含义"></a>
 
 ## 存储、可见性选择与学习审计分别负责什么
 
-`[本文归纳]` 如果将这些结论用于 coding agent、research agent 或个人知识库 agent，最直接的产品判断是：自动摘要适合做 token 预算工具，长期记忆仍需要显式治理层。自动摘要可以降低 token；当前性、选择性、源地址和审计需由治理层单独承担。
+`[本文归纳]` 落到 coding agent、research agent 或个人知识库 agent 上，最直接的产品判断是：自动摘要只适合充当 token 预算工具，当前性、选择性、源地址和审计仍需由显式的治理层单独承担。
 
 对应到架构上，可以分成三层：
 
@@ -199,7 +199,7 @@ ECHO 的做法是把每个 environment turn 压成 memory record，重建 bounde
 | policy layer | 决定当前 step 看哪些对象，哪些 fold、mask、prune、retrieve | 当前性、选择性 |
 | learning/audit layer | 记录选择动作与结果，回传 credit，支持复盘 | 可训练、可追溯 |
 
-`[本文归纳]` 这三层可以与「长上下文模型」并行。长窗口减少了管理压力，但不会自动判断事实版本、噪声写入、视觉 cue 或个性化漂移。长窗口提供更大的内存空间，context governance 则提供类似操作系统和文件系统的管理能力。缺少后者时，容量增加会同时带来更多旧事实、更多 distractor 和更多不可审计状态。
+`[本文归纳]` 这三层与“长上下文模型”并不冲突。长窗口减轻了裁剪压力，但不会自动区分新旧事实、过滤噪声写入、保留视觉线索或控制个性化带来的推理漂移。长窗口相当于更大的内存空间，context governance 则承担类似操作系统与文件系统的管理职责；缺少后者时，容量扩大也会同时装进更多过期事实、更多干扰项和更多无法审计的状态。
 
 > **结论：长程 agent 的记忆系统负责维护可见性、当前性、源地址和审计约束。摘要只解决 token 预算；治理层决定哪些对象在下一步有资格影响行动。**
 
@@ -227,10 +227,10 @@ ECHO 的做法是把每个 environment turn 压成 memory record，重建 bounde
 **[ECHO: Prune to act, trace to learn with selective turn memory in agentic RL]** Zijun Xie, Binbin Zheng, Enlei Gong, Jihua Liu, Yuyang You, Lingfeng Liu, Jiayao Tang, Guanqun Zhao, Aoqi Hu, Zeyu Chen，Peking University + University of Science and Technology of China + Baidu Inc.，2026. [arXiv:2606.31650](https://arxiv.org/abs/2606.31650)。本文用到它的 source-indexed reconstruction、credit routing 和 BrowseComp-Plus 结果。`[arxiv 论文]`
 
 <a id="ref-selfgc"></a>
-**[Self-GC: Self-Governing Context for Long-Horizon LLM Agents]** Xubin Hao, Hongjin Meng, Xin Yin, Jiawei Zhu, Chenpeng Cao，Xiaohongshu，2026. [arXiv:2607.00692](https://arxiv.org/abs/2607.00692)。本文用到它把 context 当 indexed object lifecycle 管理、sidecar recovery、Hard Set 与 production token reduction 结果。`[arxiv 论文]`
+**[Self-GC: Self-Governing Context for Long-Horizon LLM Agents]** Xubin Hao, Hongjin Meng, Xin Yin, Jiawei Zhu, Chenpeng Cao，Xiaohongshu，2026. [arXiv:2607.00692](https://arxiv.org/abs/2607.00692)。本文用到它将上下文作为带索引对象的生命周期管理机制、sidecar 恢复设计，以及 Hard Set 与生产环境的 token 压缩结果。`[arxiv 论文]`
 
 <a id="ref-automem"></a>
-**[AutoMem: Automated Learning of Memory as a Cognitive Skill]** Shengguang Wu, Hao Zhu, Yuhui Zhang, Xiaohan Wang, Serena Yeung-Levy，Stanford University，2026. [arXiv:2607.01224](https://arxiv.org/abs/2607.01224)。本文用到它把 file-system memory operation 当成一等 action、memory scaffold optimization、memory proficiency training 和 2x 到 4x 长程游戏结果。`[arxiv 论文]`
+**[AutoMem: Automated Learning of Memory as a Cognitive Skill]** Shengguang Wu, Hao Zhu, Yuhui Zhang, Xiaohan Wang, Serena Yeung-Levy，Stanford University，2026. [arXiv:2607.01224](https://arxiv.org/abs/2607.01224)。本文用到它将文件系统操作作为一等记忆动作的设计、记忆脚手架与策略训练，以及长程游戏上 $2\times$ 到 $4\times$ 的提升结果。`[arxiv 论文]`
 
 <a id="ref-agenticsts"></a>
 **[AgenticSTS: A Bounded-Memory Testbed for Long-Horizon LLM Agents]** Xiangchen Cheng, Yunwei Jiang, Jianwen Sun, Zizhen Li, Chuanhao Li, Xiangcheng Cao, Yihao Liu, Fanrui Zhang, Li Jin, Kaipeng Zhang，Alaya Lab + Shanghai Jiao Tong University + Shanghai Innovation Institute + Nankai University + University of Science and Technology of China，2026. [arXiv:2607.02255](https://arxiv.org/abs/2607.02255)。本文用到它把 memory 定义成 bounded visibility contract，并用 typed retrieval、frozen snapshots、prompt records 支持 ablation。`[arxiv 论文]`

@@ -304,6 +304,15 @@ h1.brief-title {
 }
 
 /* ---------- Tables ---------- */
+.body .table-wrap {
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  margin: 16px 0 20px;
+  max-width: 100%;
+}
+.body .table-wrap table {
+  margin: 0;
+}
 .body table {
   width: 100%;
   border-collapse: collapse;
@@ -431,6 +440,8 @@ footer.brief-foot a:hover { color: var(--text); }
   .body h2 { font-size: 18px; padding-left: 0; }
   .body h2::before { display: none; }
   .body table { font-size: 12.5px; }
+  .body th, .body td { padding: 7px 9px; }
+  .body td code, .body th code { white-space: normal; word-break: break-word; }
 }
 </style>
 </head>
@@ -487,12 +498,12 @@ footer.brief-foot a:hover { color: var(--text); }
   <article class="body" id="brief-body">
 <!-- domain: rubrics -->
 <!-- edition_date: 2026-07-12 -->
-<p>同样取得较高 F1 的两个 LLM Judge，可能一个经常放过错误引用，另一个经常拒绝正确引用。用它们评测，可能改变排名；把分数用作强化学习奖励，改变的则是模型被鼓励做什么。<strong>选 Judge 不能只看平均分，还要看它在哪些要求上误放、误拒，以及这些错误进入训练后是否损害真实质量。</strong></p>
-<p>本文比较引用核验、代码判分和结构化反馈中的研究结果：先分清误差来自判分模型还是判据，再选择校准与改进方法。这些研究支持检查具体失效，不足以推出一个适用于所有任务的“Verifier 决定训练上限”定理。</p>
+<p>同样取得较高 F1 的两个 LLM Judge，可能一个经常放过错误引用，另一个经常拒绝正确引用。用它们评测，可能改变排名；把分数用作强化学习奖励，改变的则是训练鼓励模型做什么。<strong>选 Judge 不能只看平均分，还要看它在哪些要求上误放、误拒，以及这些错误进入训练后是否损害真实质量。</strong></p>
+<p>引用核验、代码判分和结构化反馈方面的研究表明，接入奖励前需要先分清误差来自判分模型还是判据本身，再对症选择校准方法；现有证据指向的是具体环节的失效排查，并不足以推出适用于所有任务的“Verifier 决定训练上限”定理。</p>
 <p><a id="判官就是-reward-model"></a>
 <a id="标量准确率盖不住方向性偏差"></a></p>
 <h2 id="f1-相近-不代表奖励信号相同">F1 相近，不代表奖励信号相同</h2>
-<p><a href="#ref-pwc2026">论文 · Citation Verifier</a> 比较了八个 Judge，使用 1,248 条人工复核的引用判断，分别检查“来源是否相关”和“来源是否支持论断”。GPT-5-mini 的来源相关性 F1 为 0.908；事实支持这一维，各模型置信区间重叠，没有一个模型在所有维度占优。但 F1 相近的 Judge，误放率、误拒率和通过率偏移仍有明显差异。</p>
+<p><a href="#ref-pwc2026">Citation Verifier</a> 在 1,248 条经人工复核的引用判断上比较了八个 Judge，分别检查“来源是否相关”和“来源是否支持论断”。GPT-5-mini 的来源相关性 F1 为 0.908；在“事实支持”维度上，各模型的置信区间相互重叠，没有一个模型在所有维度占优。即便总 F1 相近，不同 Judge 的误放率、误拒率和通过率偏移仍有明显差异。</p>
 <table>
 <thead>
 <tr>
@@ -519,21 +530,21 @@ footer.brief-foot a:hover { color: var(--text); }
 </tr>
 </tbody>
 </table>
-<p>F1 是有用的综合指标，但不能单独还原这两类错误。<a href="#ref-pwc2026">论文讨论</a> 指出了它们对训练目标的风险；这里比较的是 Judge 的判分表现，并未直接测量各 Judge 训练出的策略，更没有测出通用能力上限。</p>
-<p><a href="#ref-ruverbench2026">RuVerBench</a> 把问题扩展到深度研究与代码 Agent 的长输出。在 2,458 个实例中，先进模型仍会误判细粒度要求。同一 Judge 多次投票能减少采样波动，但收益递减：该实验中主要收益在三至五次投票内出现。<strong>这是投票次数，不是模型自我改进能持续多少轮。</strong> 一致地判错，不会因为重复同一个判断就自动纠正。</p>
+<p>F1 是有用的综合指标，但不能单独还原这两类错误。<a href="#ref-pwc2026">该文</a> 也讨论了它们进入训练目标后的风险；不过实验实际比较的是 Judge 的静态判分表现，并未直接测量各 Judge 训练出的策略，更没有测出通用能力上限。</p>
+<p><a href="#ref-ruverbench2026">RuVerBench</a> 把问题扩展到深度研究与代码 Agent 的长输出。在 2,458 个实例中，先进模型仍会误判细粒度要求。同一 Judge 多次投票能减少采样波动，但收益递减：该实验中主要收益在三至五次投票内出现。<strong>这是投票次数，不是模型自我改进能持续多少轮。</strong> 系统性的误判，不会因为把同一个判断重复几次就自动纠正。</p>
 <p><a id="verifier-的定义方式本身注入噪声"></a></p>
 <h2 id="先区分-judge-误判与判据写错">先区分 Judge 误判与判据写错</h2>
 <p>程序化判分也不等于业务标准天然正确。测试可以稳定运行，却只接受某一种实现，或者漏检重要功能。</p>
 <p><a href="#ref-deepswe2026">DeepSWE</a> 针对原创代码任务手写功能验证器，目标是接受满足需求的不同实现。独立 LLM Judge 复审时，与这些验证器的分歧率为 1.4%；与 SWE-Bench Pro 继承测试的分歧率为 32.4%。</p>
-<p>这里的指标是<strong>与独立 Judge 的分歧率，不是真实错误率</strong>：独立 Judge 也可能判错，两个 benchmark 的任务集合也不同。因此，不能把差值全部归因于测试编写方式。它提示的具体工作是回看争议样本：究竟是代码错了、测试限制过窄，还是复审 Judge 漏读了证据？没有这一步，换一个更强的 Judge 也可能继续服务于错误的判据。</p>
+<p>这里的指标是<strong>与独立 Judge 的分歧率，不是真实错误率</strong>：独立 Judge 也可能判错，两个 benchmark 的任务集合也不同。因此，不能把差值全部归因于测试编写方式。它真正提示的做法是回查争议样本：究竟是代码错了、测试限制过窄，还是复审 Judge 漏读了证据？跳过这一步，就算换成更强的 Judge，也可能只是继续按错误的判据打分。</p>
 <p><a id="提高上限的五种途径"></a></p>
 <h2 id="改进方法要对应已经定位的错误">改进方法要对应已经定位的错误</h2>
-<p>这些方法处理的问题不同，不是一套按顺序安装就能提高可靠性的流程。</p>
+<p>下面几类改进手段各自针对不同的失效来源，并不是一套按顺序叠加就能提高可靠性的通用流程。</p>
 <ul>
-<li><strong>要求或证据难以审计时，细化反馈。</strong> <a href="#ref-seva2026">SEVA</a> 让事实核验器输出证据对齐、推理说明和错误诊断，并用分解后的过程奖励训练。3B 模型在 ClearFacts 上从 SFT 转为 GRPO 后，macro-F1 从 64.9 提高到 69.0。论文另一组 7B 模型实验也暴露了限制：四轮自我演化后，在 HaluEval 的提升伴随 TruthfulQA 的下降。能审计、单项变好，不等于全面改进。</li>
-<li><strong>判分标准漏掉重要维度时，补充视角。</strong> <a href="#ref-manyvoices2026">Many Voices, One Reward</a> 从多个角色生成互补标准，在偏好判断与开放式生成训练中优于单角色基线。它补的是标准的覆盖面，不能据此保证任意多 Judge 投票都能消除偏差。</li>
-<li><strong>已定位的训练样本过于容易时，生成更有挑战性的样本。</strong> <a href="#ref-hsp2026">Hallucination Self-Play</a> 先用人工标注初始化检测器，再交替训练生成器与检测器，在 RAGTruth 上取得改进。它支持这组任务里的训练方法，不证明检测器可以无限变强。</li>
-<li><strong>多 Agent 任务失败但责任不清时，核验不同轨迹解释。</strong> <a href="#ref-agentlocate2026">AgentLocate</a> 结合多评估者、置信度聚合和轻量微调，改善责任 Agent 与关键失败步的定位。这个结果属于故障归因，不是对所有奖励模型校准方法的统一比较。</li>
+<li><strong>要求或证据难以审计时，细化反馈。</strong> <a href="#ref-seva2026">SEVA</a> 让事实核验器输出证据对齐、推理说明和错误诊断，并用分解后的过程奖励训练。3B 模型在 ClearFacts 上从 SFT 转为 GRPO 后，macro-F1 从 64.9 提高到 69.0。论文另一组 7B 模型实验也暴露了限制：四轮自我演化后，HaluEval 分数上升的同时，TruthfulQA 反而出现回落。输出可审计、单项变好，不等于整体判分能力全面提升。</li>
+<li><strong>判分标准漏掉重要维度时，补充视角。</strong> <a href="#ref-manyvoices2026">Many Voices, One Reward</a> 从多个角色生成互补标准，在偏好判断与开放式生成训练中优于单角色基线。它补的是标准的覆盖面，不能据此外推为多 Judge 投票总能消除系统偏差。</li>
+<li><strong>现有训练样本对检测器过于容易时，对抗生成更难的样本。</strong> <a href="#ref-hsp2026">Hallucination Self-Play</a> 先用人工标注初始化检测器，再交替训练生成器与检测器，在 RAGTruth 上取得改进。这一结果验证了该任务上的对抗迭代有效，但并不证明检测器可以借自博弈无限变强。</li>
+<li><strong>多 Agent 任务失败但责任不清时，交叉核验对失败轨迹的不同解释。</strong> <a href="#ref-agentlocate2026">AgentLocate</a> 结合多评估者、置信度聚合和轻量微调，改善责任 Agent 与关键失败步的定位。这个结果属于故障归因，不是对所有奖励模型校准方法的统一比较。</li>
 </ul>
 <p><a id="天花板从何而来"></a></p>
 <h2 id="这些证据还不能证明什么">这些证据还不能证明什么</h2>
@@ -543,7 +554,7 @@ footer.brief-foot a:hover { color: var(--text); }
 <p><a id="落到工程上"></a></p>
 <h2 id="把判分校准与训练效果分别验证">把判分校准与训练效果分别验证</h2>
 <p>准备把 Judge 接入奖励时，可以先在目标任务上建立人工复核样本，按要求分别看误放、误拒和证据缺口；再选择修改判据、提示词、反馈结构或训练数据。真正进入训练后，还需用独立样本检查模型行为是否改善，而不只看原 Judge 的分数是否上涨。</p>
-<p>本文的结论是这两次验证不能合并：<strong>Judge 能按标准判分，是奖励可用的前提之一；训练是否提高真实质量，仍需要单独证明。</strong></p>
+<p>这两步验证不能合并：<strong>Judge 能按标准判分，是奖励可用的前提之一；训练是否提高真实质量，仍需要单独证明。</strong></p>
 <h2 id="reference">Reference</h2>
 
 <ol class="ref-list">
@@ -580,6 +591,15 @@ footer.brief-foot a:hover { color: var(--text); }
 (function () {
   // Build TOC from H2 inside .body
   var body = document.getElementById('brief-body');
+  if (body) {
+    body.querySelectorAll('table').forEach(function (tbl) {
+      if (tbl.parentElement && tbl.parentElement.classList.contains('table-wrap')) return;
+      var wrap = document.createElement('div');
+      wrap.className = 'table-wrap';
+      tbl.parentNode.insertBefore(wrap, tbl);
+      wrap.appendChild(tbl);
+    });
+  }
   var tocList = document.getElementById('toc-list');
   if (!body || !tocList) return;
   var headings = body.querySelectorAll('h2');
